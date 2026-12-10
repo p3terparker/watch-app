@@ -185,5 +185,7 @@ drag or click (artwork and search only when already allowed; 3.3 removed the aut
 
 **Build:** `./build.sh` (build only → `build/native/Watch.app`; add `--install` for an explicit install after quitting the app).
 
+**Code layout:** `Sources/main.swift` only starts the app; the panel is `AppDelegate.swift` + `AppDelegate+Panel/Browse/Music/UpNext.swift`, the playback pipeline is `StreamResolver.swift` → `DashHLSBridge.swift` → `PlayerWindow.swift` (+ `PlayerViews.swift`, `WindowManager.swift`); MAP.md ▸ Files lists the rest. Members the panel harness overrides stay in the `AppDelegate` class body (extensions can't be overridden).
+
 **Records:** feature truth = `docs/FEATURES.md`; per-function code map = `MAP.md`
 (3.19; native AVKit pipeline, DashHLSBridge, downloads, permission-safe browser detection and Now Playing).
