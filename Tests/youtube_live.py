@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Live YouTube stream resolution exactly as the player does it: the bundled yt-dlp through MediaTools' launch
-boundary (same arguments and environment), with resolveStream's own format choice read from Sources/main.swift.
+boundary (same arguments and environment), with resolveStream's own format choice read from Sources/StreamResolver.swift.
 Reports, per public video, whether Watch would get a native stream or fall back, and yt-dlp's own error otherwise.
 Informational: YouTube can bot-check data-centre addresses, so a failure here is a clue, not proof.
 Run: python3 Tests/youtube_live.py <Watch.app/Contents/Helpers>"""
@@ -15,7 +15,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 VIDEOS = ['jNQXAC9IVRw', 'dQw4w9WgXcQ', 'kJQP7kiw5Fk']   # oldest upload · an official music video · a VEVO video
-source = (ROOT / 'Sources/main.swift').read_text()
+source = (ROOT / 'Sources/StreamResolver.swift').read_text()
 FORMAT = re.search(r'\? "(bv\*\[vcodec\^=avc1\]\[height<=1080\][^"]+)"', source).group(1)
 helpers = Path(sys.argv[1]).resolve()
 failures = 0

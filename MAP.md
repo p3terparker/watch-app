@@ -1,6 +1,6 @@
 # Watch — where everything lives
 
-A menu-bar **"plays almost any video" player** for macOS. Swift (`Sources/main.swift` plus `Downloads.swift`, `PlaybackPositions.swift`, `Library.swift`, `Links.swift`, `SearchSupport.swift`, `Tiling.swift`, `PlayerZones.swift`, `MediaTools.swift`, `Welcome.swift`, `NowPlaying.swift`, `ArtworkWindow.swift`, `ArtworkStyle.swift`, `StreamSupport.swift`, `Queue.swift`, `Handoff.swift`, `UpNext.swift`, `QueueDrawer.swift`, `Podcasts.swift`, `MusicLibrary.swift`, `SystemNowPlaying.swift`, `Marquee.swift` and `MenuBarTicker.swift`), compiled with `swiftc`, locally signed (ad-hoc by default). Current version **3.26** — native AVKit playback for YouTube (HD + live), in-app
+A menu-bar **"plays almost any video" player** for macOS. Swift (`Sources/main.swift`, which only starts the app, and the topic files listed under Files: `AppDelegate.swift` + `AppDelegate+*.swift`, `PlayerWindow.swift`, `StreamResolver.swift`, `DashHLSBridge.swift` and the rest, plus `Downloads.swift`, `PlaybackPositions.swift`, `Library.swift`, `Links.swift`, `SearchSupport.swift`, `Tiling.swift`, `PlayerZones.swift`, `MediaTools.swift`, `Welcome.swift`, `NowPlaying.swift`, `ArtworkWindow.swift`, `ArtworkStyle.swift`, `StreamSupport.swift`, `Queue.swift`, `Handoff.swift`, `UpNext.swift`, `QueueDrawer.swift`, `Podcasts.swift`, `MusicLibrary.swift`, `SystemNowPlaying.swift`, `Marquee.swift` and `MenuBarTicker.swift`), compiled with `swiftc`, locally signed (ad-hoc by default). Current version **3.26** — native AVKit playback for YouTube (HD + live), in-app
 downloads, YouTube search / History / Playlists in the panel (absorbed from the retired Tube app), an
 **Up Next** list per player window (Next/Previous · Autoplay · Repeat All/One · Shuffle), and a small library:
 watched marks, Favourites and playlist progress — plus a **Now Playing** row showing what other apps play, whose artwork
@@ -8,7 +8,28 @@ opens in a window that follows the music. See `docs/FEATURES.md` for the feature
 `./CLAUDE.md` for gotchas/build notes; this file is the function-level code map.
 
 ## Files
-- `Sources/main.swift` — AppKit UI, playback, browser integration, and yt-dlp boundary.
+- `Sources/main.swift` — the entry point only (creates `AppDelegate` and runs the app). Until this split it held all of the
+  files below; they were split out by moving code, not changing it. Swift can't override what an extension declares, so
+  the members `Tests/PanelMain.swift` overrides (`play`, `performSearch`, `performPodcastSearch`, `fetchEpisodes`,
+  `resolveEpisode`, `performLibrarySearch`) stay in the class body in `AppDelegate.swift`.
+- `Sources/AppDelegate.swift` — the `AppDelegate` class: stored state, launch/quit, status item, Finder ▸ Open With,
+  the playback entry point (`play`, `recordLink`), clipboard watch, menus, hotkey and login item.
+- `Sources/AppDelegate+Panel.swift` — the control panel: window setup, Recent Links / Favourites rows, downloads
+  section, row menus, the one field (↑/↓/Return/Esc), showing/hiding the panel.
+- `Sources/AppDelegate+Browse.swift` — the panel's browse pages: YouTube search / History / Playlists, Podcasts and the
+  Music library tab.
+- `Sources/AppDelegate+Music.swift` — the Now Playing row's source, the music window, Watch's own macOS Now Playing
+  (`systemTick`), pausing Music/Spotify while Watch plays, the menu-bar ticker.
+- `Sources/AppDelegate+UpNext.swift` — the universal queue under the music window and its drop-down list.
+- `Sources/PanelViews.swift` — `BrowseRowView`, `ThumbView`, `BrowsePage`/`BrowseEntry`/`SearchService`, `DragReceiverView`,
+  `ClosureMenuItem`/`ClosureButton`, `FlippedView`, `DownloadRequest`, `FormatsMenu`.
+- **Playback pipeline:** `Sources/StreamResolver.swift` (`StreamRef`/`StreamPlan`/`resolveStream`) →
+  `Sources/DashHLSBridge.swift` → `Sources/PlayerWindow.swift` (`PlayerWindowController`), with its views in
+  `Sources/PlayerViews.swift` (`PlayerSurfaceView`, `PlayerControlBar`, `PlayerFailureView`, `PlayerDropView`…) and
+  `Sources/WindowManager.swift`.
+- `Sources/YtDlp.swift` (`YtDlp`, `YtDlpTask`), `Sources/YouTube.swift` (`YouTube`, `YTVideo`, `probeLink`,
+  `YouTubeUpNext`), `Sources/MediaMonitor.swift` (browser tabs), `Sources/Settings.swift` (`SettingsController`,
+  `HotkeyRecorderView`), `Sources/YouTubeSignIn.swift`, `Sources/Prefs.swift` (`Prefs` and the small helpers).
 - `Sources/Downloads.swift` — download queue and format/probe decisions; `test.sh` tests it against a fake process boundary.
 - `Sources/PlaybackPositions.swift` — resume positions (see below); `test.sh` tests it against a throwaway defaults suite.
 - `Sources/Library.swift` — watched marks (`WatchedVideos`), Favourites (`FavouriteVideo` / `Favourites`) and playlist
@@ -78,7 +99,7 @@ replace what's playing. The hotkey plays a copied link directly (configurable). 
 through `glasskit-watch://play?url=...`. Frameworks: Cocoa, WebKit, Carbon, ServiceManagement, AVKit,
 AVFoundation.
 
-## Guided tour of `main.swift`
+## Guided tour of the app's own code (the files split out of `main.swift`; see Files for which is where)
 
 ### Settings — `Prefs` (enum)
 UserDefaults-backed: `hotkeyKeyCode`/`hotkeyCarbon`/`hotkeyDisplay` (default **⌥⌘Y**), `detached`,
@@ -686,4 +707,4 @@ Sources and tests are at the repository root. `scripts/watch_build.py` handles t
 - `Sources/ThinSlider.swift` — `ThinSlider.relative/vertical`, `VolumePopupView` (the pop-up panel), `DragButton` (click vs a drag along `dragAxis`; `GlyphButton` is one), used by the music window's speaker and `PlayerControlBar.muteButton`.
 - `Sources/Marquee.swift` (pure, tested) / `Sources/MenuBarTicker.swift` — the ticker; `AppDelegate.refreshTicker/tickerSettingChanged`, `Prefs.showTicker`, `SettingsController.tickerChanged`.
 - `scripts/watch-update.sh` — the Mac-side updater (Current build or `--stable`; `--dry-run`, `--force`; run on demand, no schedule).
-- `Sources/main.swift` `PlayerSurfaceView.dragIsResize/onResizeDrag` — a drag resizes the picture in full screen instead of moving the window.
+- `Sources/PlayerViews.swift` `PlayerSurfaceView.dragIsResize/onResizeDrag` — a drag resizes the picture in full screen instead of moving the window.
