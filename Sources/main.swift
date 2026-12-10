@@ -268,17 +268,26 @@ enum YouTube {
         }
     }
     static func playlistVideos(_ url: String, completion: @escaping ([YTVideo]?, String) -> Void) {
-        guard Prefs.youtubeConnected else { loadJSON(["--playlist-end", "80", url]) { j, e in completion(j.map(videos), e) }; return }
-        loadSignedIn(["--playlist-end", "80", url]) { j, e in completion(j.map(videos), e) }
+        loadPublicFirst(["--playlist-end", "80", url]) { j, e in completion(j.map(videos), e) }
+    }
+    // A playlist link is read without cookies first — public lists and Mixes need none, and a browser whose cookies can't be
+    // read (no Chrome profile there) must not break them. Only when that fails and a YouTube Account is connected is it
+    // read again signed in (a private or unlisted list of the user's own). Both failing reports the plain read's reason,
+    // plus the signed-in one when it differs.
+    static func loadPublicFirst(_ args: [String], completion: @escaping ([String: Any]?, String) -> Void) {
+        loadJSON(args, timeout: 45) { j, plainErr in
+            guard j == nil, Prefs.youtubeConnected else { completion(j, plainErr); return }
+            loadSignedIn(args) { j2, signedErr in
+                completion(j2, j2 != nil ? "" : PlaylistFailure.reason(plain: plainErr, signedIn: signedErr))
+            }
+        }
     }
     // Same list, plus the playlist's own title — what a player window's Up Next is built from.
     static func playlist(_ url: String, completion: @escaping (String?, [YTVideo]) -> Void) {
         playlistJSON(url) { j in completion(j?["title"] as? String, j.map(videos) ?? []) }
     }
     private static func playlistJSON(_ url: String, completion: @escaping ([String: Any]?) -> Void) {
-        let args = ["--playlist-end", "100", url]
-        guard Prefs.youtubeConnected else { loadJSON(args) { j, _ in completion(j) }; return }
-        loadSignedIn(args) { j, _ in completion(j) }
+        loadPublicFirst(["--playlist-end", "100", url]) { j, _ in completion(j) }
     }
     // Quick sign-in probe for Preferences: can we read the history feed with the configured cookies?
     static func checkSignIn(completion: @escaping (Bool, String) -> Void) {
@@ -422,6 +431,9 @@ struct StreamRef {
     let vcodec: String?, acodec: String?
     let width: Int?, height: Int?, bitrate: Int?
     let headers: [String: String]
+    // yt-dlp's `available_at` (Unix time): YouTube's TV clients hand out links that answer 403 until the pre-roll ad
+    // they'd have shown is over. yt-dlp's own downloader sleeps until then; so does Watch (StreamWait).
+    let availableAt: Double?
     init?(_ f: [String: Any], urlKey: String = "url", headers fallbackHeaders: Any? = nil) {
         guard let s = f[urlKey] as? String, let u = URL(string: s) else { return nil }
         url = u
@@ -431,6 +443,7 @@ struct StreamRef {
         bitrate = (f["tbr"] as? Double).map { Int($0 * 1000) }
         let all = (f["http_headers"] as? [String: String]) ?? (fallbackHeaders as? [String: String]) ?? [:]
         headers = all.filter { ["User-Agent", "Referer", "Origin"].contains($0.key) }
+        availableAt = (f["available_at"] as? NSNumber)?.doubleValue
     }
     var isHLS: Bool { proto.hasPrefix("m3u8") }
     var isVideo: Bool { vcodec != nil && vcodec != "none" }
@@ -456,12 +469,12 @@ func avPlayableMuxed(_ f: [String: Any]) -> Bool {
 // fallbacks without re-running it. Completes on main with the stream, or nil and yt-dlp's last ERROR line.
 // `cookies` (the connected browser's) is only passed for a retry after YouTube asked for a signed-in viewer.
 @discardableResult
-func resolveStream(_ link: String, cookies: [String] = [], completion: @escaping (ResolvedStream?, String) -> Void) -> YtDlpTask {
+func resolveStream(_ link: String, cookies: [String] = [], extra: [String] = [], completion: @escaping (ResolvedStream?, String) -> Void) -> YtDlpTask {
     let fmt = parseYouTube(link) != nil
         // YouTube: H.264 HD video + AAC audio (bridged to HLS); live/other → best HLS; last resort muxed mp4.
         ? "bv*[vcodec^=avc1][height<=1080][protocol=https]+ba[ext=m4a][protocol=https]/b[protocol^=m3u8]/b[ext=mp4]/bv*+ba/b"
         : "b[protocol^=m3u8]/b[ext=mp4]/bv*[vcodec^=avc1]+ba[ext=m4a]/bv*[protocol^=m3u8]+ba[protocol^=m3u8]/b/bv*+ba"
-    return YtDlp.captureWithError(cookies + ["-j", "--no-playlist", "--no-warnings", "-f", fmt, link], timeout: 60) { data, error in
+    return YtDlp.captureWithError(cookies + extra + ["-j", "--no-playlist", "--no-warnings", "-f", fmt, link], timeout: 60) { data, error in
         guard let data = data,
               let firstLine = String(data: data, encoding: .utf8)?.split(separator: "\n").first,
               let d = (try? JSONSerialization.jsonObject(with: Data(firstLine.utf8))) as? [String: Any] else {
@@ -517,21 +530,32 @@ final class DashHLSBridge: NSObject, AVAssetResourceLoaderDelegate {
     private let queue = DispatchQueue(label: "watch.hlsbridge")
     private var playlists: [String: Data] = [:]
 
-    struct Index { let initLength: Int; let segments: [(offset: Int, length: Int, duration: Double)] }
+    typealias Index = SegmentIndex
 
     // Completes on main with a ready-to-play asset (the bridge must be retained as long as the asset), or nil.
     // Every video rendition (best first) becomes a variant of one master playlist sharing the audio, so AVPlayer can
     // switch resolution with the window (preferredMaximumResolution) and the bandwidth; one whose index can't be
     // read is left out.
     static func make(videos: [StreamRef], audio: StreamRef, completion: @escaping (DashHLSBridge?, AVURLAsset?) -> Void) {
+        make(videos: videos, audio: audio) { bridge, asset, _ in completion(bridge, asset) }
+    }
+    // The same, also saying whether YouTube refused (HTTP 403) the best video rendition or the audio — the player then
+    // asks yt-dlp once more for links from another client rather than settle for a lower quality or fail.
+    static func make(videos: [StreamRef], audio: StreamRef, completion: @escaping (DashHLSBridge?, AVURLAsset?, _ refused: Bool) -> Void) {
         let base = "\(scheme)://p"
-        func finish(_ variants: [(StreamRef, String)], _ audioURI: String, _ extra: [String: Data]) {
+        var refused = false
+        func finish(_ variants: [(StreamRef, String, Index?)], _ audioURI: String, _ audioIndex: Index?, _ extra: [String: Data]) {
             let b = DashHLSBridge()
             var master = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n"
                 + "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"Audio\",DEFAULT=YES,AUTOSELECT=YES,URI=\"\(audioURI)\"\n"
-            for (video, uri) in variants {
+            for (video, uri, index) in variants {
                 let codecs = [video.vcodec, audio.acodec].compactMap { $0 }.filter { $0 != "none" }.joined(separator: ",")
-                var inf = "#EXT-X-STREAM-INF:BANDWIDTH=\((video.bitrate ?? 4_000_000) + (audio.bitrate ?? 128_000)),AUDIO=\"a\""
+                var inf: String
+                if let v = index, let a = audioIndex, v.peak > 0, a.peak > 0 {
+                    inf = "#EXT-X-STREAM-INF:BANDWIDTH=\(v.peak + a.peak),AVERAGE-BANDWIDTH=\(v.average + a.average),AUDIO=\"a\""
+                } else {
+                    inf = "#EXT-X-STREAM-INF:BANDWIDTH=\((video.bitrate ?? 4_000_000) + (audio.bitrate ?? 128_000)),AUDIO=\"a\""
+                }
                 if !codecs.isEmpty { inf += ",CODECS=\"\(codecs)\"" }
                 if let w = video.width, let h = video.height { inf += ",RESOLUTION=\(w)x\(h)" }
                 master += "\(inf)\n\(uri)\n"
@@ -539,51 +563,71 @@ final class DashHLSBridge: NSObject, AVAssetResourceLoaderDelegate {
             b.playlists = extra.merging(["/master.m3u8": Data(master.utf8)]) { $1 }
             let asset = AVURLAsset(url: URL(string: "\(base)/master.m3u8")!, options: variants[0].0.assetOptions)
             asset.resourceLoader.setDelegate(b, queue: b.queue)
-            completion(b, asset)
+            completion(b, asset, refused)
         }
-        guard let first = videos.first else { DispatchQueue.main.async { completion(nil, nil) }; return }
+        guard let first = videos.first else { DispatchQueue.main.async { completion(nil, nil, false) }; return }
         if first.isHLS && audio.isHLS {
-            DispatchQueue.main.async { finish([(first, first.url.absoluteString)], audio.url.absoluteString, [:]) }
+            DispatchQueue.main.async { finish([(first, first.url.absoluteString, nil)], audio.url.absoluteString, nil, [:]) }
             return
         }
         let files = videos.filter { !$0.isHLS }
-        guard !files.isEmpty, !audio.isHLS else { DispatchQueue.main.async { completion(nil, nil) }; return }
+        guard !files.isEmpty, !audio.isHLS else { DispatchQueue.main.async { completion(nil, nil, false) }; return }
         let g = DispatchGroup(), lock = NSLock()
-        var indexes = [Index?](repeating: nil, count: files.count), ai: Index?
+        var indexes = [Index?](repeating: nil, count: files.count), forbidden = [Bool](repeating: false, count: files.count)
+        var ai: Index?, audioForbidden = false
         for (i, video) in files.enumerated() {
-            g.enter(); fetchIndex(video) { idx in lock.lock(); indexes[i] = idx; lock.unlock(); g.leave() }
+            g.enter(); fetchIndex(video) { idx, status in lock.lock(); indexes[i] = idx; forbidden[i] = status == 403; lock.unlock(); g.leave() }
         }
-        g.enter(); fetchIndex(audio) { ai = $0; g.leave() }
+        g.enter(); fetchIndex(audio) { idx, status in lock.lock(); ai = idx; audioForbidden = status == 403; lock.unlock(); g.leave() }
         g.notify(queue: .main) {
-            guard let ai = ai else { completion(nil, nil); return }
-            var variants: [(StreamRef, String)] = [], extra = ["/audio.m3u8": mediaPlaylist(audio, ai)]
-            for (i, video) in files.enumerated() {
-                guard let idx = indexes[i] else { continue }
-                extra["/video\(i).m3u8"] = mediaPlaylist(video, idx)
-                variants.append((video, "\(base)/video\(i).m3u8"))
+            refused = audioForbidden || (indexes[0] == nil && forbidden[0])
+            guard let ai = ai else {
+                PlaybackLog.shared.append("bridge: the audio file's index couldn't be read (\(audio.url.host ?? "?")\(audioForbidden ? ", HTTP 403" : ""))")
+                completion(nil, nil, refused); return
             }
-            guard !variants.isEmpty else { completion(nil, nil); return }
-            finish(variants, "\(base)/audio.m3u8", extra)
+            var variants: [(StreamRef, String, Index?)] = [], extra = ["/audio.m3u8": mediaPlaylist(audio, ai)]
+            for (i, video) in files.enumerated() {
+                guard let idx = indexes[i] else {
+                    PlaybackLog.shared.append("bridge: left out the \(video.height.map { "\($0)p" } ?? "?") rendition — its index couldn't be read\(forbidden[i] ? " (HTTP 403)" : "")")
+                    continue
+                }
+                extra["/video\(i).m3u8"] = mediaPlaylist(video, idx)
+                variants.append((video, "\(base)/video\(i).m3u8", idx))
+            }
+            guard !variants.isEmpty else { completion(nil, nil, refused); return }
+            finish(variants, "\(base)/audio.m3u8", ai, extra)
         }
     }
 
+    // One retry a second later: a single failed read (seen on GitHub's Mac against YouTube's CDN) used to drop that rendition
+    // — or, for the audio, the whole HD plan — without a word.
     private static func fetchIndex(_ s: StreamRef, completion: @escaping (Index?) -> Void) {
-        func get(_ length: Int, _ done: @escaping (Data?) -> Void) {
+        fetchIndex(s) { idx, _ in completion(idx) }
+    }
+    // With the last HTTP status (0 when no answer came).
+    private static func fetchIndex(_ s: StreamRef, completion: @escaping (Index?, Int) -> Void) {
+        fetchIndexOnce(s) { idx, status in
+            if let idx = idx { completion(idx, status); return }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 1) { fetchIndexOnce(s, completion: completion) }
+        }
+    }
+    private static func fetchIndexOnce(_ s: StreamRef, completion: @escaping (Index?, Int) -> Void) {
+        func get(_ length: Int, _ done: @escaping (Data?, Int) -> Void) {
             var r = URLRequest(url: s.url, timeoutInterval: 15)
             r.setValue("bytes=0-\(length - 1)", forHTTPHeaderField: "Range")
             s.headers.forEach { r.setValue($1, forHTTPHeaderField: $0) }
             URLSession.shared.dataTask(with: r) { d, resp, _ in
-                let ok = ((resp as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) }) ?? false
-                done(ok ? d : nil)
+                let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                done((200..<300).contains(status) ? d : nil, status)
             }.resume()
         }
-        get(65536) { d in
-            guard let d = d else { completion(nil); return }
-            if let idx = parse(d) { completion(idx); return }
+        get(65536) { d, status in
+            guard let d = d else { completion(nil, status); return }
+            if let idx = parse(d) { completion(idx, status); return }
             // On very long videos the sidx runs past the first 64 KB — fetch exactly as much as it needs.
             guard let sidx = boxes(d).first(where: { $0.type == "sidx" }), sidx.offset + sidx.size > d.count,
-                  sidx.offset + sidx.size < 8 << 20 else { completion(nil); return }
-            get(sidx.offset + sidx.size) { d2 in completion(d2.flatMap(parse)) }
+                  sidx.offset + sidx.size < 8 << 20 else { completion(nil, status); return }
+            get(sidx.offset + sidx.size) { d2, status2 in completion(d2.flatMap(parse), status2) }
         }
     }
     private static func u32(_ d: Data, _ o: Int) -> Int {
@@ -1162,6 +1206,7 @@ final class PlayerWindowController: NSObject, NSWindowDelegate, WKNavigationDele
     private var timeObserver: Any?
     private var bridge: DashHLSBridge?               // must outlive the asset it serves playlists for
     private var statusObservation: NSKeyValueObservation?
+    private var stallTimer: Timer?                    // StallWatch's ticks for the current item (3.27)
     var sourceURL: String = ""
     var mediaTitle: String?
     var isLocalFile = false
@@ -1186,6 +1231,8 @@ final class PlayerWindowController: NSObject, NSWindowDelegate, WKNavigationDele
     private var listID: String?                      // `list=` from the link that opened this video
     private var resolveTask: YtDlpTask?              // the running yt-dlp read; a new load or closing cancels it
     private var lastPlaybackError: String?           // AVPlayer's reason when the last native plan failed
+    private var askedOtherClients = false            // this load already re-read with StreamWait.otherClients after a 403
+    private var resolvedSignedIn = false             // the last read used the connected account's cookies
     private let failureView = PlayerFailureView()    // "Couldn't play this video in Watch" + why — never YouTube's own page
     private var endObserver: NSObjectProtocol?
     // Resume where this video was left off (PlaybackPositions). An explicit `t=` wins over the saved spot.
@@ -1382,7 +1429,7 @@ final class PlayerWindowController: NSObject, NSWindowDelegate, WKNavigationDele
         loadToken += 1
         let token = loadToken
         defer { upNextList?.reload() }                // the list's Now Playing moves with it
-        pendingPlans = []; youtubeID = nil; youtubeStart = 0; listID = nil; lastPlaybackError = nil
+        pendingPlans = []; youtubeID = nil; youtubeStart = 0; listID = nil; lastPlaybackError = nil; askedOtherClients = false
         resolveTask?.cancel(); resolveTask = nil
         failureView.isHidden = true
         mediaTitle = title; isLive = false; resumeAt = 0; info = nil
@@ -1417,9 +1464,11 @@ final class PlayerWindowController: NSObject, NSWindowDelegate, WKNavigationDele
     // One yt-dlp read. If YouTube asks for a signed-in viewer and an account is connected (Preferences ▸ YouTube
     // Account), it's retried once with that browser's cookies — never otherwise. A slow answer is said, not abandoned:
     // yt-dlp itself gives up after 60 s, and the failure card explains.
-    private func resolve(_ token: Int, signedIn: Bool) {
+    // `otherClients`: the second read after YouTube refused the first read's links (StreamWait.otherClients).
+    private func resolve(_ token: Int, signedIn: Bool, otherClients: Bool = false) {
         let cookies = signedIn ? YouTube.cookieArgs(YouTube.cookieSources().first ?? "safari") : []
-        resolveTask = resolveStream(sourceURL, cookies: cookies) { [weak self] res, error in
+        resolvedSignedIn = signedIn
+        resolveTask = resolveStream(sourceURL, cookies: cookies, extra: otherClients ? StreamWait.otherClients : []) { [weak self] res, error in
             guard let self = self, token == self.loadToken else { return }
             self.resolveTask = nil
             guard let res = res, !res.plans.isEmpty else {
@@ -1431,6 +1480,7 @@ final class PlayerWindowController: NSObject, NSWindowDelegate, WKNavigationDele
                 self.couldNotPlay(token, error: error, signedIn: signedIn)
                 return
             }
+            if otherClients { PlaybackLog.shared.append("\(self.sourceURL) — re-read with the visionOS client: \(res.plans.count) plan(s)") }
             self.isLive = res.isLive
             if let t = res.title {
                 self.mediaTitle = t; self.window.title = t; self.loadingLabel.stringValue = t
@@ -1449,12 +1499,48 @@ final class PlayerWindowController: NSObject, NSWindowDelegate, WKNavigationDele
     private func tryNextPlan(_ token: Int) {
         guard token == loadToken else { return }
         guard !pendingPlans.isEmpty else { couldNotPlay(token, error: lastPlaybackError ?? "The stream wouldn't play", signedIn: false); return }
+        let plan = pendingPlans.removeFirst()
+        // YouTube's TV-client links answer 403 until their `available_at` (the ad they'd have shown): wait like yt-dlp does.
+        let refs: [StreamRef]
+        switch plan { case .single(let s): refs = [s]; case .split(let videos, let a): refs = videos + [a] }
+        let wait = StreamWait.delay(refs.map { $0.availableAt }, now: Date().timeIntervalSince1970)
+        if wait > StreamWait.rereadOver, youtubeID != nil, !askedOtherClients {
+            askedOtherClients = true
+            PlaybackLog.shared.append("\(sourceURL) — YouTube's links open in \(Int(wait)) s; asking for links without the wait")
+            loadingLabel.stringValue = "Asking YouTube again…"
+            resolve(token, signedIn: resolvedSignedIn, otherClients: true)
+            return
+        }
+        guard wait == 0 else {
+            loadingLabel.stringValue = "Starting in \(Int(wait)) s — YouTube's wait…"
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                guard let self = self, token == self.loadToken else { return }
+                self.loadingLabel.stringValue = self.mediaTitle ?? "Loading…"
+                self.pendingPlans.insert(plan, at: 0)
+                self.tryPlan(token)
+            }
+            return
+        }
+        pendingPlans.insert(plan, at: 0)
+        tryPlan(token)
+    }
+    private func tryPlan(_ token: Int) {
+        guard token == loadToken, !pendingPlans.isEmpty else { return }
         switch pendingPlans.removeFirst() {
         case .single(let s):
             playAsset(AVURLAsset(url: s.url, options: s.assetOptions), token: token)
         case .split(let videos, let a):
-            DashHLSBridge.make(videos: videos, audio: a) { [weak self] bridge, asset in
+            DashHLSBridge.make(videos: videos, audio: a) { [weak self] bridge, asset, refused in
                 guard let self = self, token == self.loadToken else { return }
+                // YouTube refused the best rendition or the audio (HTTP 403): read once more with links from another
+                // client before settling for a lower quality, the 360p fallback or the failure card.
+                if refused, self.youtubeID != nil, !self.askedOtherClients {
+                    self.askedOtherClients = true
+                    PlaybackLog.shared.append("\(self.sourceURL) — YouTube refused the stream links (HTTP 403); asking again")
+                    self.loadingLabel.stringValue = "Asking YouTube again…"
+                    self.resolve(token, signedIn: self.resolvedSignedIn, otherClients: true)
+                    return
+                }
                 guard let bridge = bridge, let asset = asset else { self.tryNextPlan(token); return }
                 self.playAsset(asset, bridge: bridge, token: token)
             }
@@ -1532,12 +1618,73 @@ final class PlayerWindowController: NSObject, NSWindowDelegate, WKNavigationDele
                 case .failed where !becameReady:
                     self.lastPlaybackError = item.error?.localizedDescription
                     self.tryNextPlan(token)          // e.g. bridge/segment trouble → next plan (one rendition, muxed)
+                case .failed:
+                    self.recoverMidPlay(token, error: item.error?.localizedDescription)
                 default: break
                 }
             }
         }
         p.play()
         manager?.beginPlaybackActivity()
+        if !isLocalFile { watchForStall(p, item: item, token: token) }
+    }
+
+    // A black picture with the controls up and the clock not moving (3.27): AVPlayer can sit like that without ever saying
+    // .failed — its segments refused, or a rendition it won't decode. After StallWatch.startLimit without playback the
+    // next plan gets a go (one rendition, then YouTube's own muxed file) from the same spot; if none is left the failure card
+    // says why. Playback that stops after AVPlayer logged errors reloads with fresh links (recoverMidPlay). Either way
+    // AVPlayer's own error log goes into playback.log, so a report says what it was.
+    private func watchForStall(_ p: AVPlayer, item: AVPlayerItem, token: Int) {
+        stallTimer?.invalidate()
+        var watch = StallWatch(start: Date())
+        stallTimer = Timer.scheduledTimer(withTimeInterval: StallWatch.interval, repeats: true) { [weak self] timer in
+            guard let self = self, token == self.loadToken, p === self.player, item === p.currentItem else { timer.invalidate(); return }
+            let t = p.currentTime().seconds
+            let verdict = watch.tick(now: Date(), time: t.isFinite ? t : 0, paused: p.timeControlStatus == .paused && p.rate == 0,
+                                     errors: item.errorLog()?.events.count ?? 0)
+            guard verdict != .fine else { return }
+            timer.invalidate(); self.stallTimer = nil
+            let reason = Self.stallReason(p, item: item, played: watch.everPlayed)
+            PlaybackLog.shared.append("\(self.sourceURL) — \(reason)")
+            switch verdict {
+            case .fine: break
+            case .nextPlan:
+                if t.isFinite, t > 1 { self.resumeAt = t; self.youtubeStart = 0 }   // the next plan starts where this one was
+                self.lastPlaybackError = reason
+                if self.pendingPlans.isEmpty { self.couldNotPlay(token, error: reason, signedIn: false) }
+                else { self.showLoading(self.mediaTitle ?? "Loading…"); self.tryNextPlan(token) }
+            case .reload:
+                self.recoverMidPlay(token, error: reason)
+            }
+        }
+    }
+    // What AVPlayer said: its waiting reason, the picture size it got (0×0 = no video decoded) and its last errors.
+    private static func stallReason(_ p: AVPlayer, item: AVPlayerItem, played: Bool) -> String {
+        var parts = [played ? "stopped while playing" : "never started playing"]
+        if let w = p.reasonForWaitingToPlay { parts.append("waiting: \(w.rawValue)") }
+        parts.append("status \(item.status.rawValue)")
+        parts.append("picture \(Int(item.presentationSize.width))×\(Int(item.presentationSize.height))")
+        if let a = item.accessLog()?.events.last, a.indicatedBitrate > 0 { parts.append("variant \(Int(a.indicatedBitrate / 1000)) kb/s") }
+        let errors = (item.errorLog()?.events ?? []).suffix(3).map { e in
+            "\(e.errorDomain) \(e.errorStatusCode)\(e.errorComment.map { " \($0)" } ?? "")\(e.uri.flatMap { URL(string: $0)?.host }.map { " (\($0))" } ?? "")"
+        }
+        if !errors.isEmpty { parts.append("errors: " + errors.joined(separator: "; ")) }
+        else if let e = item.error { parts.append("error: \(e.localizedDescription)") }
+        return parts.joined(separator: " · ")
+    }
+
+    // Playback that dies after it had started — a link that expired hours into a long video, a dropped connection, a
+    // segment the server refused — used to leave a frozen window. It reloads the same video instead (a fresh yt-dlp read,
+    // fresh links), resuming where it was; at most once a minute, after that the failure card says why.
+    private var lastMidPlayReload = Date.distantPast
+    private func recoverMidPlay(_ token: Int, error: String?) {
+        guard token == loadToken, !isLocalFile else { return }
+        savePosition()
+        let reason = error ?? "Playback stopped"
+        guard Date().timeIntervalSince(lastMidPlayReload) > 60 else { couldNotPlay(token, error: reason, signedIn: false); return }
+        lastMidPlayReload = Date()
+        PlaybackLog.shared.append("\(sourceURL) — stopped while playing (\(reason)); reloading")
+        startLoad(sourceURL, title: mediaTitle)
     }
 
     // Most pixels worth decoding for the video area right now (StreamLadder.cap) — resizing moves it, so AVPlayer
@@ -1569,6 +1716,7 @@ final class PlayerWindowController: NSObject, NSWindowDelegate, WKNavigationDele
         webView?.removeFromSuperview(); webView = nil
     }
     private func teardownAVPlayer() {
+        stallTimer?.invalidate(); stallTimer = nil
         savePosition(); positionKey = nil; positionReady = false; skipTarget = nil
         statusObservation = nil
         if let o = endObserver { NotificationCenter.default.removeObserver(o); endObserver = nil }
@@ -2329,6 +2477,7 @@ final class PlayerSurfaceView: NSView {
         let startMouse = NSEvent.mouseLocation, startOrigin = win.frame.origin
         let resizing = dragIsResize?() == true, pressed = convert(e.locationInWindow, from: nil)
         var dragging = false
+        var edges: EdgeDrag?                                // 3.27: stops at screen and window edges (WindowEdges)
         while let next = win.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
             if next.type == .leftMouseUp {
                 if !dragging { onClick?(e, next) } else if resizing { onResizeDrag?(pressed, convert(next.locationInWindow, from: nil), true) }
@@ -2339,7 +2488,36 @@ final class PlayerSurfaceView: NSView {
             if !dragging && hypot(dx, dy) < 3 { continue }
             dragging = true
             if resizing { onResizeDrag?(pressed, convert(next.locationInWindow, from: nil), false) }
-            else { win.setFrameOrigin(NSPoint(x: startOrigin.x + dx, y: startOrigin.y + dy)) }
+            else {
+                if edges == nil {
+                    edges = EdgeDrag(size: win.frame.size, origin: startOrigin, time: e.timestamp,
+                                     screens: EdgeTargets.screens(), windows: EdgeTargets.windows(besides: win))
+                }
+                win.setFrameOrigin(edges!.move(to: NSPoint(x: startOrigin.x + dx, y: startOrigin.y + dy), time: next.timestamp))
+            }
+        }
+    }
+}
+
+// What a dragged window's edges stop at (WindowEdges), read once when the drag begins: every screen, whole and clear of the
+// menu bar and Dock, and every ordinary window on screen, any app's, except this one and what moves with it (its Up Next
+// list). Window bounds need no Screen Recording permission (only names and pictures do), so this never asks for anything.
+enum EdgeTargets {
+    static func screens() -> [CGRect] { NSScreen.screens.flatMap { [$0.frame, $0.visibleFrame] } }
+    static func windows(besides win: NSWindow) -> [CGRect] {
+        var skip: Set<Int> = [win.windowNumber]
+        (win.childWindows ?? []).forEach { skip.insert($0.windowNumber) }
+        if let parent = win.parent { skip.insert(parent.windowNumber) }
+        guard let top = NSScreen.screens.first?.frame.maxY,      // CG window bounds are top-down from the main screen
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        else { return [] }
+        return list.compactMap { info in
+            guard (info[kCGWindowLayer as String] as? Int) == 0,
+                  let number = info[kCGWindowNumber as String] as? Int, !skip.contains(number),
+                  (info[kCGWindowAlpha as String] as? Double ?? 1) > 0.05,
+                  let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                  let r = CGRect(dictionaryRepresentation: bounds as CFDictionary), r.width >= 40, r.height >= 40 else { return nil }
+            return CGRect(x: r.minX, y: top - r.maxY, width: r.width, height: r.height)
         }
     }
 }
@@ -2852,7 +3030,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDele
     private(set) var systemSource = OwnPlayback.Source.none
     private weak var systemPlayer: PlayerWindowController?
     private var lastPlayed: [ObjectIdentifier: Date] = [:]
-    private var watchWasPlaying = false
+    private var watchWasPlaying: Set<ObjectIdentifier> = []      // what of Watch's played at the last tick (a window, or the queue)
     private(set) var pausedForWatch: String?          // the music app Watch paused, to play again when Watch is done
     private var musicPlaying: [String: Bool] = [:]    // Music/Spotify's own broadcasts, whatever the Now Playing preference
     private var playerArtwork: (url: String, data: Data?)?
@@ -3458,8 +3636,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDele
         case .player(let i): systemPlayer = players[i]; systemNowPlaying.publish(playerInfo(players[i]))
         }
         // Watch began playing: pause the music app (only if already allowed — this isn't a click). Watch is done: play it again.
-        let watchPlaying = own?.isPlaying == true || players.contains { $0.isPlaying }
-        if watchPlaying && !watchWasPlaying { pauseMusicForWatch(asking: false) }
+        // A window closed since the last tick doesn't count as still playing: closing one video and opening another within
+        // the second is a fresh start, so the music app (playing again by then) pauses for it too.
+        var watchPlaying = Set(players.filter { $0.isPlaying }.map { ObjectIdentifier($0) })
+        if own?.isPlaying == true { watchPlaying.insert(ObjectIdentifier(upNext)) }
+        let open = Set(windowManager.players.map { ObjectIdentifier($0) })
+        let stillPlaying = watchWasPlaying.filter { open.contains($0) || $0 == ObjectIdentifier(upNext) }
+        if !watchPlaying.isEmpty && stillPlaying.isEmpty { pauseMusicForWatch(asking: false) }
         watchWasPlaying = watchPlaying
         let active = !windowManager.players.isEmpty || upNext.showsOwnItem
         if let app = pausedForWatch,
@@ -3467,11 +3650,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDele
             pausedForWatch = nil
             musicControl.performIfAllowed(.command(.play), bundleID: app) { _ in }
         }
-        let open = Set(windowManager.players.map { ObjectIdentifier($0) })
         lastPlayed = lastPlayed.filter { open.contains($0.key) }
         if windowManager.players.isEmpty && !upNext.showsOwnItem && pausedForWatch == nil {
             systemTimer?.invalidate(); systemTimer = nil
-            watchWasPlaying = false
+            watchWasPlaying = []
             systemNowPlaying.publish(nil)
         }
     }
