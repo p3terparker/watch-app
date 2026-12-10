@@ -36,6 +36,22 @@ enum StreamLadder {
     static func label(height: Double) -> String? { height >= 1 ? "\(Int(height.rounded()))p" : nil }
 }
 
+// YouTube's TV clients give links that answer HTTP 403 until the pre-roll ad they would have shown is over; yt-dlp says
+// when, per format, as `available_at` (Unix time), and its own downloader sleeps until then. Watch waits the same way
+// before it reads anything from those links. Pure.
+enum StreamWait {
+    static let longest: Double = 90          // never sit on a spinner longer than this; past it the links are tried anyway
+    static let rereadOver: Double = 10       // a longer wait: a second read with `otherClients` (≈ 4 s) is quicker
+    // Seconds until every link is usable: 0 when none carries a time or all are already past, at most `longest`.
+    static func delay(_ times: [Double?], now: Double) -> Double {
+        let wait = (times.compactMap { $0 }.max() ?? 0) - now
+        return wait > 0 ? min(wait.rounded(.up), longest) : 0
+    }
+    // The extractor arguments for a second read after YouTube refused the links it gave first: visionOS's client has no
+    // player challenges and no ad wait, the one whose links kept working while the TV client's were refused (3.27).
+    static let otherClients = ["--extractor-args", "youtube:player_client=visionos"]
+}
+
 // Why a video didn't play natively, from yt-dlp's last ERROR line.
 enum PlaybackFailure {
     // YouTube wants a signed-in viewer (bot check, age gate, members-only…): worth one retry with the connected

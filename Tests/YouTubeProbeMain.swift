@@ -20,7 +20,12 @@ func mb(_ n: Int) -> String { String(format: "%.1f MB", Double(n) / 1_048_576) }
 func clock(_ s: Double) -> String { s.isFinite ? formatDuration(s) : "?" }
 func describe(_ s: StreamRef) -> String {
     "\(s.height.map { "\($0)p" } ?? "audio") \(s.vcodec ?? "-")/\(s.acodec ?? "-") \(s.proto) \(s.ext) "
-        + "\((s.bitrate ?? 0) / 1000) kb/s, url \(s.url.absoluteString.count) chars"
+        + "\((s.bitrate ?? 0) / 1000) kb/s, url \(s.url.absoluteString.count) chars, client \(client(s))"
+        + (s.availableAt.map { ", available in \(Int(($0 - Date().timeIntervalSince1970).rounded())) s" } ?? "")
+}
+// Which YouTube client the link came from (its `c=` parameter: VISIONOS, TVHTML5…).
+func client(_ s: StreamRef) -> String {
+    URLComponents(url: s.url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "c" }?.value ?? "-"
 }
 
 // The first 64 KB of a file, as fetchIndex asks for it, with what came back.
@@ -190,8 +195,10 @@ func runPlans(_ plans: [StreamPlan]) {
         case .split(let videos, let audio):
             var made = false
             let t0 = Date()
-            DashHLSBridge.make(videos: videos, audio: audio) { b, a in bridge = b; asset = a; made = true }
+            var refused = false
+            DashHLSBridge.make(videos: videos, audio: audio) { b, a, r in bridge = b; asset = a; refused = r; made = true }
             _ = spin(60) { made }
+            if refused { say("    bridge: YouTube refused the best rendition or the audio (403) — the player asks again with \(StreamWait.otherClients.joined(separator: " "))") }
             guard let b = bridge else { say("    bridge: NONE after \(String(format: "%.1f", Date().timeIntervalSince(t0))) s (player moves on)"); continue }
             let sizes = b.playlists.sorted { $0.key < $1.key }.map { "\($0.key) \(mb($0.value.count))" }.joined(separator: ", ")
             say("    bridge in \(String(format: "%.1f", Date().timeIntervalSince(t0))) s — playlists: \(sizes)")
@@ -228,15 +235,24 @@ if let fixtures = ProcessInfo.processInfo.environment["WATCH_PROBE_FIXTURES"] {
     }
 }
 
+// Like the player, wait for the links' available_at (YouTube's TV clients refuse them until then).
+func waitForLinks(_ plans: [StreamPlan]) {
+    let refs = plans.flatMap { plan -> [StreamRef] in
+        switch plan { case .single(let s): return [s]; case .split(let videos, let audio): return videos + [audio] }
+    }
+    let wait = StreamWait.delay(refs.map { $0.availableAt }, now: Date().timeIntervalSince1970)
+    if wait > 0 { say("  waiting \(Int(wait)) s for the links' available_at"); _ = spin(wait) { false } }
+}
+
 let links = Array(CommandLine.arguments.dropFirst())
-for link in links {
-    say("\n=== \(link)")
+for (link, extra) in links.flatMap({ [($0, [String]()), ($0, StreamWait.otherClients)] }) {
+    say("\n=== \(link)\(extra.isEmpty ? "" : " (second read: \(extra.joined(separator: " ")))")")
     var resolved: ResolvedStream?
     var lastError = ""
     for attempt in 1...3 where resolved == nil {
         var done = false
         let t0 = Date()
-        resolveStream(link) { res, err in resolved = res; lastError = err; done = true }
+        resolveStream(link, extra: extra) { res, err in resolved = res; lastError = err; done = true }
         _ = spin(90) { done }
         say("  resolve attempt \(attempt): \(resolved == nil ? "FAILED — \(lastError)" : "ok") in \(String(format: "%.1f", Date().timeIntervalSince(t0))) s")
         if resolved == nil, PlaybackFailure.wantsSignIn(lastError) { _ = spin(Double(10 * attempt)) { false } } else if resolved == nil { break }
@@ -252,6 +268,7 @@ for link in links {
             say("    audio \(describe(audio))")
         }
     }
+    waitForLinks(res.plans)
     // Each distinct file's sidx, as the bridge reads it.
     var seen = Set<URL>()
     for plan in res.plans {

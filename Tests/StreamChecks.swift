@@ -29,6 +29,13 @@ func checkStreams() {
     expect(StreamLadder.cap(points: CGSize(width: 1512, height: 850), scale: 2).height >= 1080, "a big window takes 1080p")
     expect(StreamLadder.label(height: 720) == "720p" && StreamLadder.label(height: 719.6) == "720p" && StreamLadder.label(height: 0) == nil, "quality label")
 
+    expect(StreamWait.delay([], now: 1000) == 0 && StreamWait.delay([nil, nil], now: 1000) == 0, "no available_at: no wait")
+    expect(StreamWait.delay([999, 1000], now: 1000) == 0, "already available: no wait")
+    expect(StreamWait.delay([nil, 1004.2, 1001], now: 1000) == 5, "waits for the latest link, whole seconds up")
+    expect(StreamWait.delay([5000], now: 1000) == StreamWait.longest, "a long ad is capped")
+    expect(StreamWait.rereadOver > 5 && StreamWait.rereadOver < StreamWait.longest, "a short ad is waited out, a long one re-read")
+    expect(StreamWait.otherClients == ["--extractor-args", "youtube:player_client=visionos"], "the second read asks the visionOS client")
+
     let bot = "ERROR: [youtube] jNQXAC9IVRw: Sign in to confirm you’re not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ"
     expect(PlaybackFailure.wantsSignIn(bot), "the bot check wants a signed-in viewer")
     expect(PlaybackFailure.reason(bot) == "Sign in to confirm you’re not a bot. This helps protect our community.", "reason without prefix or advice: \(PlaybackFailure.reason(bot))")

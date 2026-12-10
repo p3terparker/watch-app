@@ -2,6 +2,14 @@
 
 ## Watch
 
+> **YouTube's 1080p/720p links answering 403 were yt-dlp's TV client, not the bridge** *(Watch · 2026-12-10)*
+> yt-dlp 2026.10.26 picks most formats from the `tv_samsung` client (`c=TVHTML5` in the link). Since YouTube's 2026-11-23 player its
+> EJS solver fails ("a.addOnDisposeCallback is not a function"), and those links answer HTTP 403 to everyone — even yt-dlp's own
+> downloader — while the `visionos` client's (`c=VISIONOS`) play. TV-client links also carry `available_at` (the pre-roll ad's end;
+> 403 before it), which yt-dlp's downloader sleeps for. Watch now ships yt-dlp 2026.12.06, waits for `available_at` (`StreamWait`),
+> and on a 403 for the best rendition or the audio reads once more with `youtube:player_client=visionos`. Check a link's `c=` first
+> when YouTube refuses a stream; `Tests/youtube_probe.py` prints it.
+
 > **Spotify can't be "liked" from Watch — AppleScript has no command for it** *(Watch · 2026-10-30)*
 > Music has `favorited` (older versions `loved`) on a track, so the music window's ★ works there (`AppVolume.favouriteReadScript`; the
 > script tries `favorited` inside `try` and falls back to `loved` through `run script`, because an unknown term is a compile error that
