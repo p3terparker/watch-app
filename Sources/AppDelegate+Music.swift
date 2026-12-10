@@ -193,7 +193,7 @@ extension AppDelegate {
         else { musicControl.performIfAllowed(.command(.pause), bundleID: app, completion: done) }
     }
     // Media keys / Control Center → whatever of Watch's owns Now Playing.
-    private func systemCommand(_ request: NowPlayingRequest) -> Bool {
+    func systemCommand(_ request: NowPlayingRequest) -> Bool {
         switch systemSource {
         case .none: return false
         case .queue: upNext.command(request)
