@@ -11,9 +11,15 @@
 // is only a fallback for when yt-dlp can't resolve a link.
 // Standalone native macOS app; built with swiftc and locally ad-hoc signed.
 // ============================================================================
-// The code lives in topic files beside this one (see MAP.md); this file only starts the app.
 
 import Cocoa
+import WebKit
+import Carbon
+import ServiceManagement
+import AVKit
+import AVFoundation
+
+// The code lives in topic files beside this one (see MAP.md); this file only starts the app.
 
 // MARK: - Entry point
 let app = NSApplication.shared

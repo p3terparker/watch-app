@@ -36,7 +36,7 @@ final class YtDlpTask {
         lock.lock(); cancelled = true; let p = process; lock.unlock()
         if p?.isRunning == true { p?.terminate() }
     }
-    fileprivate func launch(_ p: Process) throws -> Bool {   // cancellation and launch share the lock
+    func launch(_ p: Process) throws -> Bool {   // cancellation and launch share the lock
         lock.lock(); defer { lock.unlock() }
         guard !cancelled else { return false }
         process = p
