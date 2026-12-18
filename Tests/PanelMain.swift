@@ -310,11 +310,14 @@ check(!panel.nowPlayingRow.isHidden && rows(panel.nowPlayingRow).count == 1, "No
 check((panel.nowPlayingRow.superview as? NSStackView)?.arrangedSubviews.first === panel.nowPlayingRow, "row sits above the list tabs")
 check(rows(panel.clipSection).count == 100, "the row stays out of the list (and ↑/↓)")
 check(texts(panel.nowPlayingRow).contains("Fixture Song"), "row shows the title")
+check(panel.nowPlayingBars?.playing == true && panel.nowPlayingBars?.isAnimating == !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+      "3.28: the row's bars move while it plays")
 snapshot("now-playing")
 panel.nowPlayingChanged(nowPlayingFixture("Fixture Song", square, playing: false)); layout()
 check(texts(panel.nowPlayingRow).contains { $0.hasPrefix("Fixture Artist") && $0.hasSuffix("Paused") }, "paused state shown")
+check(panel.nowPlayingBars?.playing == false && panel.nowPlayingBars?.isAnimating == false, "…and the bars rest")
 let rowMenu = rows(panel.nowPlayingRow).first?.onMenu?()?.items.map(\.title) ?? []
-check(rowMenu.prefix(2) == ["Open Artwork", "Open Full Screen"] && rowMenu.contains("Save Artwork…") && rowMenu.contains("Search YouTube for “Fixture Song”"), "row menu")
+check(rowMenu.prefix(2) == ["Open in Floating Window", "Open Full Screen"] && rowMenu.contains("Save Artwork…") && rowMenu.contains("Search YouTube for “Fixture Song”"), "row menu")
 type("Fixture")
 check(panel.nowPlayingRow.isHidden, "hidden while the field filters")
 panel.searchField.stringValue = ""; panel.searchFieldAction(panel.searchField)
@@ -337,9 +340,13 @@ check(panel.ticker?.isScrolling == !NSWorkspace.shared.accessibilityDisplayShoul
 panel.nowPlayingChanged(nowPlayingFixture(longTitle, square, playing: false)); pump(0.1)
 check(panel.ticker?.isScrolling == false, "…and stops while paused")
 panel.nowPlayingChanged(nowPlayingFixture("Fixture Song", square, playing: false)); pump(0.1)
+// 3.28: double-clicking the line opens what it shows in the floating window (a single click is the icon's).
+check(panel.artworkWindow?.window.isVisible != true, "no floating window yet")
+panel.ticker?.handleClick(count: 2); pump(0.3)
+check(panel.artworkWindow?.window.isVisible == true && panel.artworkWindow?.info?.title == "Fixture Song",
+      "double-clicking the menu-bar line opens the song in the floating window")
 Prefs.showTicker = false; panel.tickerSettingChanged()
 check(panel.ticker == nil, "off again: the item is gone")
-panel.openArtwork(); pump(0.3)
 let viewer = panel.artworkWindow!
 check(viewer.musicApp === fixtureMusic, "the music window controls Music/Spotify through the app's own MusicAppControl")
 let opened = viewer.window.frame
@@ -590,18 +597,37 @@ viewer.pointerMoved(at: nil)
 check(viewer.controlsRevealed && viewer.chromeVisible, "leaving the window doesn't snap them away")
 check(waitFor(ArtworkWindowController.hideDelay + 3) { !viewer.controlsRevealed && !viewer.chromeVisible }, "caption and controls go a moment after the pointer leaves the window")
 check(Date().timeIntervalSince(leftWindow) >= ArtworkWindowController.hideDelay - 0.05, "…after the delay, not before")
-// Videos never take over the music window: a browser tab, a page's WebKit media process or Watch's own player holding
-// macOS's single "now playing" slot leaves the song, its picture and its controls where they were.
-for (bundle, parent) in [("com.google.Chrome", nil), ("com.apple.WebKit.GPU", "com.apple.Safari"), ("com.apple.WebKit.GPU", nil),
-                         ("com.jacob.watch", nil)] as [(String, String?)] {
+// Watch's own player (and a web media process with no app to name) holding macOS's single "now playing" slot leaves the song,
+// its picture and its controls where they were.
+let shownSong = panel.nowPlayingInfo!, viewerSong = viewer.info!
+var playingSong = shownSong; playingSong.isPlaying = true
+for (bundle, parent) in [("com.apple.WebKit.GPU", nil), ("com.jacob.watch", nil), ("com.apple.WebKit.GPU", "com.jacob.watch")] as [(String, String?)] {
     var clip = nowPlayingFixture("Video Clip", wide)
     clip.bundleID = bundle; clip.parentBundleID = parent; clip.mediaType = "video"
     panel.nowPlayingChanged(clip); pump(0.1)
     check(viewer.info?.title == "Timed Song" && viewer.pictureData == square && panel.nowPlayingInfo?.title == "Timed Song",
-          "a video from \(parent ?? bundle) leaves the music window on the song")
+          "Watch's own video (\(parent ?? bundle)) leaves the floating window on the song")
 }
 check(texts(panel.nowPlayingRow).contains("Timed Song"), "and the panel's Now Playing row")
-check(!viewer.controls.playPause.dimmed, "Music stays controllable while a video holds the slot")
+check(!viewer.controls.playPause.dimmed, "Music stays controllable while Watch's own video holds the slot")
+// 3.28: anything else that plays shows up — a YouTube tab in Safari (its WebKit media process) or Chrome — in the row, the
+// floating window and the menu-bar line; paused, it doesn't push aside a song that is still playing.
+for (bundle, parent) in [("com.apple.WebKit.GPU", "com.apple.Safari"), ("com.google.Chrome", nil)] as [(String, String?)] {
+    var browserTab = nowPlayingFixture("YouTube Mix", wide)
+    browserTab.bundleID = bundle; browserTab.parentBundleID = parent; browserTab.mediaType = "video"; browserTab.artist = "Some Channel"
+    panel.nowPlayingChanged(playingSong); pump(0.1)
+    browserTab.isPlaying = false
+    panel.nowPlayingChanged(browserTab); pump(0.1)
+    check(panel.nowPlayingInfo?.title == "Timed Song", "a paused tab in \(parent ?? bundle) leaves the playing song shown")
+    browserTab.isPlaying = true
+    panel.nowPlayingChanged(browserTab); pump(0.5)
+    check(panel.nowPlayingInfo?.title == "YouTube Mix" && texts(panel.nowPlayingRow).contains("YouTube Mix"), "a playing tab in \(parent ?? bundle) takes the row")
+    check(viewer.info?.title == "YouTube Mix" && viewer.pictureData == wide, "…and the floating window, with its thumbnail")
+    check(viewer.info?.appBundleID == (parent ?? bundle), "…named after the browser")
+}
+panel.nowPlayingChanged(playingSong); pump(0.5)
+check(viewer.info?.title == "Timed Song" && viewer.pictureData == square, "the song comes back when Music plays again")
+panel.nowPlayingChanged(shownSong); viewer.show(viewerSong); pump(0.1)     // as it was, for the click checks below
 // A click goes to Music itself (AppleScript to its bundle id), so it can never pause the video holding the slot. It waits
 // out the music window's own short double-click window first (MusicZone, 3.25), so a double-click's first click doesn't
 // play/pause.
@@ -687,12 +713,16 @@ check(viewer.controls.timeline.isHidden, "no length: no timeline")
 check(!viewer.controls.playPause.dimmed, "controllable while it holds the slot")
 var tab = nowPlayingFixture("Video Clip", wide)
 tab.bundleID = "com.google.Chrome"
-panel.nowPlayingChanged(tab); pump(0.1)
-check(viewer.info?.title == "Fixture Episode" && viewer.controls.playPause.dimmed, "a video taking the slot leaves Podcasts showing, controls dimmed")
+panel.nowPlayingChanged(tab); pump(0.3)
+check(viewer.info?.title == "Video Clip" && !viewer.controls.playPause.dimmed, "3.28: a playing browser video takes over, controllable while it holds the slot")
 check(viewer.controls.shuffle.isHidden && viewer.controls.repeatButton.isHidden, "no shuffle/repeat for an app Watch can't script")
 viewer.pointerMoved(at: nil)
 check(waitFor(ArtworkWindowController.hideDelay + 3) { !viewer.controlsRevealed } && sent.count == sentSoFar,
       "leaving the window hides them; nothing was sent without a click (\(sent.count) vs \(sentSoFar))")
+panel.nowPlayingChanged(episode); pump(0.3)
+var pausedTab = tab; pausedTab.isPlaying = false
+panel.nowPlayingChanged(pausedTab); pump(0.1)
+check(viewer.info?.title == "Fixture Episode" && viewer.controls.playPause.dimmed, "a paused video taking the slot leaves Podcasts playing on show, controls dimmed")
 panel.nowPlayingChanged(nil)
 check(!panel.nowPlayingRow.isHidden && viewer.info?.title == "Fixture Episode", "the video stopping doesn't clear the music")
 panel.nowPlayingChanged(episode); panel.nowPlayingChanged(nil)

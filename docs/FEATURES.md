@@ -1,4 +1,4 @@
-# Watch 3.27
+# Watch 3.28
 
 Plays almost any video and downloads it. Hotkey **⌥⌘Y**.
 
@@ -68,7 +68,7 @@ A player window opens right away with a spinner while yt-dlp finds the stream. E
 
 ## Music, podcasts and Now Playing
 
-While Music, Spotify, Podcasts or another audio app plays (or is paused), the list starts with a **Now Playing** row: artwork, the title, and *artist · app*. Click it (or **⤢**) to open the artwork in a floating window.
+While anything plays (or is paused) in another app — Music, Spotify, Podcasts, or a video in Safari, Chrome or another browser (3.28) — the list starts with a **Now Playing** row: the artwork or video thumbnail, the title, *artist · app*, and little bars that move while it plays. Click it (or **⤢**) to open it in a floating window. A paused video never pushes aside a song that is still playing. Watch's own videos are left out: they already have their windows.
 
 - The window follows the music: the next track's artwork cross-fades in without taking focus. **Only music changes it.** A video, in a browser tab or a Watch player, never replaces the song.
 - Hover anywhere for the caption and "…". Rest the pointer on the caption, or just above it, and one row of controls slides in: **⏮ ⏯ ⏭**, a timeline with elapsed and remaining time (drag to seek), **shuffle**, **repeat**, and the volume. In a small window, the elapsed time drops out first, then shuffle and repeat, then the volume slider, then the star.
@@ -80,7 +80,7 @@ While Music, Spotify, Podcasts or another audio app plays (or is paused), the li
 - Right-click or "…": **Copy · Save…** (the original image, named *Artist – Album*) · **Open in Preview** · **Search YouTube for this song** · **Show ‹App›**. Esc closes.
 - **Full screen** (**F**, **⌃⌘F**, or the menu): the artwork sits over a gradient of its own colours, or black (…▸ Full-Screen Background). The title, "…" and pointer fade after a couple of idle seconds. **Click and drag** anywhere to resize the picture: drag away from its centre to grow it, towards the centre to shrink it (from a quarter of the usual size up to filling the screen). As it nears the full height the caption and controls slide down and fade, and when it fills the screen from top to bottom they're gone; make it smaller and they come back. The size is remembered. A plain click still plays or pauses.
 - Turn the row off with **Preferences ▸ Show what's playing in other apps**.
-- **Menu-bar ticker** (**Preferences ▸ Show the playing song and artist in the menu bar**, off by default): one small line, "Song – Artist", next to Watch's icon so you can glance at what's playing. Text that fits stands still; longer text rests, then scrolls leftwards like iTunes's display, in a window up to 150 pt wide. Paused songs show dimmed and still, as does everything with Reduce Motion on. It disappears when nothing is playing, and clicking it does what the icon does. While it is on, Watch reads Now Playing in the background all the time.
+- **Menu-bar ticker** (**Preferences ▸ Show the playing song and artist in the menu bar**, off by default): one small line, "Song – Artist", next to Watch's icon so you can glance at what's playing. Text that fits stands still; longer text rests, then scrolls leftwards like iTunes's display, in a window up to 150 pt wide. Paused songs show dimmed and still, as does everything with Reduce Motion on. It disappears when nothing is playing. Clicking it does what the icon does; double-clicking it opens what it shows in the floating window (3.28). It shows the same thing as the Now Playing row, browser videos included. While it is on, Watch reads Now Playing in the background all the time.
 
 **Podcasts.** Search Apple's podcast directory from the Podcasts tab (no account). Pick a show, or paste an Apple Podcasts show link or a feed, to see its episodes newest first, with date, length, a resume bar and ✓. Episodes play in the music window, resume where you left off, and get a ✓ when finished (right-click to Mark as Played). **+** adds one to Up Next, **↗** opens it in Apple Podcasts, **⬇** downloads it. Pasted episode links work the same and show up in Recent Links.
 
@@ -143,6 +143,7 @@ yt-dlp (with Python and EJS), FFmpeg, ffprobe and Deno are bundled, so there's n
 
 ## Changelog
 
+- **3.28.** The Now Playing row, the menu-bar line and the floating window show whatever is playing, including YouTube and other videos in Safari, Chrome and other browsers, with a small moving "playing" mark on the row. Anything there opens in the floating window, and double-clicking the menu-bar line opens it too.
 - **3.27.** Dragged windows stop at the edges of the screen and of other windows, like the Mac's own; a deliberate push or a quick throw goes past. Sturdier YouTube playback: a video that stops partway reloads and resumes, a file YouTube briefly refuses is asked for again, and each quality's real peak bit rate is declared to the player. A video stuck on a black picture moves on to another stream from the same spot after 25 s (or says why), and the player's own errors go to playback.log. Playlists and Mixes load without your browser's cookies — a missing Chrome profile no longer breaks them.
 - **3.26.** A ★ on the music window for Apple Music (favourites the song in the background), an optional one-line scrolling song name in the menu bar, a volume slider that stays hidden until you rest on the speaker (click to mute, drag from the speaker to change it), and a full-screen picture you can resize by dragging, with the caption sliding away when it fills the screen.
 - **3.25.** Now Playing artwork window with its own controls, podcasts, Music library search, one Up Next queue under the music window (and a list in each video window), media keys and Control Center, Finder's Open With, YouTube always plays natively with a proper error card, quality that follows the window size, a volume slider in video windows, and windows that open beside each other. Builds 3.19 to 3.24 were development steps toward this and were never released on their own. See [the release notes](releases/v3.25.md).

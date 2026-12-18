@@ -8,7 +8,9 @@ private final class TickerClip: NSView {
 // 3.26 — the playing song's name and artist as one very small line in the menu bar (Preferences ▸ "Show the playing song in the
 // menu bar"), always there for a glance. It is its own status item beside Watch's icon, created while a song is known and
 // removed when nothing plays, so there is never an empty gap. Text that fits stands still; longer text scrolls like iTunes's
-// display (Marquee), except while paused (dimmed and still) or with Reduce Motion on. Clicking it does what the icon does.
+// display (Marquee), except while paused (dimmed and still) or with Reduce Motion on. Clicking it does what the icon does;
+// 3.28: double-clicking it opens what it shows in the floating window (the first click has opened the panel by then, and the
+// window takes the panel's spot — so neither click waits to see whether another follows).
 final class MenuBarTicker: NSObject {
     static let font = NSFont.systemFont(ofSize: 11)
     static let padding: CGFloat = 6
@@ -22,8 +24,11 @@ final class MenuBarTicker: NSObject {
     var isShowing: Bool { item != nil }
     var text: String? { shown?.text }
     private let onClick: () -> Void
+    private let onDoubleClick: () -> Void
 
-    init(onClick: @escaping () -> Void) { self.onClick = onClick }
+    init(onClick: @escaping () -> Void, onDoubleClick: @escaping () -> Void = {}) {
+        self.onClick = onClick; self.onDoubleClick = onDoubleClick
+    }
     deinit { hide() }
 
     func show(_ text: String, playing: Bool) {
@@ -86,5 +91,14 @@ final class MenuBarTicker: NSObject {
         self.item = item
         return item
     }
-    @objc private func clicked() { onClick() }
+    @objc private func clicked() { handleClick(count: NSApp.currentEvent?.clickCount ?? 1) }
+    // The click's place in a run (AppKit's count, from the mouse-up): the second click of a double-click opens the window; a
+    // third or later does nothing more.
+    func handleClick(count: Int) {
+        switch count {
+        case ...1: onClick()
+        case 2: onDoubleClick()
+        default: break
+        }
+    }
 }

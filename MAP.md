@@ -1,6 +1,6 @@
 # Watch — where everything lives
 
-A menu-bar **"plays almost any video" player** for macOS. Swift (`Sources/main.swift` plus `Downloads.swift`, `PlaybackPositions.swift`, `Library.swift`, `Links.swift`, `SearchSupport.swift`, `Tiling.swift`, `PlayerZones.swift`, `MediaTools.swift`, `Welcome.swift`, `NowPlaying.swift`, `ArtworkWindow.swift`, `ArtworkStyle.swift`, `StreamSupport.swift`, `Queue.swift`, `Handoff.swift`, `UpNext.swift`, `QueueDrawer.swift`, `Podcasts.swift`, `MusicLibrary.swift`, `SystemNowPlaying.swift`, `Marquee.swift`, `MenuBarTicker.swift` and `WindowEdges.swift`), compiled with `swiftc`, locally signed (ad-hoc by default). Current version **3.27** — native AVKit playback for YouTube (HD + live), in-app
+A menu-bar **"plays almost any video" player** for macOS. Swift (`Sources/main.swift` plus `Downloads.swift`, `PlaybackPositions.swift`, `Library.swift`, `Links.swift`, `SearchSupport.swift`, `Tiling.swift`, `PlayerZones.swift`, `MediaTools.swift`, `Welcome.swift`, `NowPlaying.swift`, `ArtworkWindow.swift`, `ArtworkStyle.swift`, `StreamSupport.swift`, `Queue.swift`, `Handoff.swift`, `UpNext.swift`, `QueueDrawer.swift`, `Podcasts.swift`, `MusicLibrary.swift`, `SystemNowPlaying.swift`, `Marquee.swift`, `MenuBarTicker.swift`, `PlayingBars.swift` and `WindowEdges.swift`), compiled with `swiftc`, locally signed (ad-hoc by default). Current version **3.28** — native AVKit playback for YouTube (HD + live), in-app
 downloads, YouTube search / History / Playlists in the panel (absorbed from the retired Tube app), an
 **Up Next** list per player window (Next/Previous · Autoplay · Repeat All/One · Shuffle), and a small library:
 watched marks, Favourites and playlist progress — plus a **Now Playing** row showing what other apps play, whose artwork
@@ -361,10 +361,10 @@ run only from a click on the artwork window's controls (`NowPlayingRemote`); `te
   (only with artwork). Click → `openArtwork` (no artwork → `ArtworkActions.showApp`); right-click → `ArtworkActions.menuItems`
   (Open Artwork · **Open Full Screen** → `openArtwork(fullScreen: true)` · Copy · Save… · Open in Preview · Search YouTube · Show ‹App›).
   `startPanelMonitors` / `stopPanelMonitors` replace the bare `mediaMonitor.start/stop` at every panel show/hide.
-- **Music only** (build 51) — `nowPlayingChanged` records `electedApp` (whoever holds macOS's single "now playing" slot, often a
-  video) but only `NowPlayingInfo.isMusicSource` reports reach `setMusic` (row, image, window): music apps by bundle id, else a
-  non-browser app reporting a music/audio media type; never a browser, a `com.apple.WebKit…` process or Watch. Nothing playing
-  clears the music only if the music app was the elected one. `musicBroadcast` (Music's `com.apple.Music.playerInfo`, Spotify's
+- **Whatever plays** (3.28; build 51 to 3.27 was music only via `isMusicSource`) — `nowPlayingChanged` records `electedApp` (whoever holds macOS's single "now playing" slot, often a
+  video) and every `NowPlayingInfo.isShowable` report that `NowPlayingInfo.replaces` the shown one reaches `setMusic` (row, image, window,
+  ticker): any app, browsers included (their WebKit process, named by its parent); never Watch or a parentless WebKit process; a
+  paused report never hides another app still playing. Nothing playing clears it only if the shown app was the elected one. `musicBroadcast` (Music's `com.apple.Music.playerInfo`, Spotify's
   `com.spotify.client.PlaybackStateChanged`, distributed notifications, no permission) keeps the song right while a video holds
   the slot (`NowPlayingInfo.broadcast` / `merge`); a new track seen only that way gets its artwork from `MusicAppControl.artwork`
   when Automation is already allowed. Commands: `send(_:to:)` — Music/Spotify via `MusicAppControl.perform` (AppleScript to that
@@ -696,3 +696,9 @@ Sources and tests are at the repository root. `scripts/watch_build.py` handles t
 - `Sources/StreamSupport.swift` `StallWatch` (tested) + `PlayerWindowController.watchForStall/stallReason` — ticks every 2 s per item (not local files): never played for 25 s → `tryNextPlan` from the same spot (or `couldNotPlay`); stopped 20 s with new error-log events → `recoverMidPlay`. Each verdict logs AVPlayer's waiting reason, picture size, variant and last errors.
 - `YouTube.loadPublicFirst` (`playlistVideos`, `playlistJSON`) — plain read, then `loadSignedIn` only if it fails with an account connected; `PlaylistFailure.reason` (`SearchSupport.swift`, tested) words the two errors.
 - `Tests/youtube_probe.py` + `Tests/YouTubeProbeMain.swift` + `.github/workflows/youtube-probe.yml` — diagnostic: resolve → plans → bridge → AVPlayer on real links and long fixtures; index, ranges, segments in a row, playback at start/middle/end.
+
+## 3.28 — whatever plays, everywhere
+- `Sources/NowPlaying.swift` `NowPlayingInfo.isShowable(ignoring:)` / `replaces(_:over:)` (pure, tested in `Tests/NowPlayingChecks.swift` `checkMusicSources`) — what `AppDelegate.nowPlayingChanged` and `musicBroadcast` let through.
+- `Sources/PlayingBars.swift` `PlayingBarsView` — the row's playing indicator (`playing`, `isAnimating`); `AppDelegate.nowPlayingBars`.
+- `AppDelegate.rebuildNowPlayingRow` — bars + ⤢ always; wide thumbnails keep 32×18; click → `openArtwork` (no artwork needed any more). `ArtworkActions.menuItems` — "Open in Floating Window" / "Open Full Screen" always.
+- `Sources/MenuBarTicker.swift` `handleClick(count:)` — 1 → `onClick` (toggle the panel), 2 → `onDoubleClick` → `AppDelegate.openNowPlayingWindow` (the queue's own item, else `openArtwork`).
