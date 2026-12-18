@@ -128,15 +128,16 @@ def fixtures(folder):
 with tempfile.TemporaryDirectory(prefix='watch-youtube-probe-') as scratch:
     scratch = pathlib.Path(scratch)
     sources = []
-    for source in sorted((root / 'Sources').glob('*.swift')):
+    for source in sorted((root / 'Sources').rglob('*.swift')):
         text = source.read_text()
-        if source.name == 'main.swift':
-            text = text.split('// MARK: - Entry point')[0]
+        if source.name == 'DashHLSBridge.swift':
             # Let the probe read the bridge's index and playlists.
             for private in ('private var playlists', 'private static func fetchIndex', 'private static func boxes',
                             'private static func parse'):
                 assert private in text, private
                 text = text.replace(private, private.replace('private ', ''))
+        if source.name == 'main.swift':
+            text = text.split('// MARK: - Entry point')[0]
             text += (root / 'Tests/YouTubeProbeMain.swift').read_text()
         target = scratch / source.name
         target.write_text(text)

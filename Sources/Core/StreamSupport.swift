@@ -77,6 +77,21 @@ enum PlaybackFailure {
         s = s.trimmingCharacters(in: .whitespacesAndNewlines)
         return s.isEmpty ? "YouTube didn't give Watch a stream it can play." : s
     }
+    // 4.0: the card after YouTube asked for a signed-in viewer. YouTube's own reason always leads; what happened with the
+    // sign-in follows (before 4.0 a failed retry replaced YouTube's reason with the cookie error). `retry`: the signed-in
+    // read's error, nil when there was no sign-in to try (`browser` names the one chosen in Preferences).
+    static func afterSignIn(first: String, retry: String?, browser: String) -> String {
+        let youtube = reason(first)
+        guard let retry = retry else {
+            return "\(youtube)\n\nWatch couldn't find a YouTube sign-in in \(browser). Choose the browser you use YouTube in under Preferences ▸ YouTube Account."
+        }
+        let second = reason(retry)
+        if second == youtube { return "\(youtube)\n\nYour \(browser) sign-in didn't change YouTube's answer." }
+        if retry.lowercased().contains("cookies database") || retry.lowercased().contains("could not find") {
+            return "\(youtube)\n\nWatch couldn't read your \(browser) sign-in. Choose the browser you use YouTube in under Preferences ▸ YouTube Account."
+        }
+        return "\(youtube)\n\nWith your \(browser) sign-in: \(second)"
+    }
 }
 
 // Every playback failure, newest last — what the failure card's "Copy Details" summarises, and a file to send on:

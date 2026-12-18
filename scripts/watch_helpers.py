@@ -19,7 +19,7 @@ CACHE = ROOT / 'build/watch-vendor'
 PAYLOAD = CACHE / 'payload'
 TOOLS = ('yt-dlp', 'ffmpeg', 'ffprobe', 'deno')
 BUILD_REVISION = 'ffmpeg-lgpl-static-macos13-v1'
-# Now Playing (Sources/NowPlaying.swift): mediaremote-adapter, built from a pinned commit into its own cache, so a
+# Now Playing (Sources/Core/NowPlaying.swift): mediaremote-adapter, built from a pinned commit into its own cache, so a
 # change to it never rebuilds FFmpeg. Watch only ever runs its read-only `stream` command.
 ADAPTER = 'mediaremote-adapter'
 ADAPTER_REVISION = 'mediaremote-adapter-universal-macos13-v1'

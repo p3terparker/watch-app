@@ -34,6 +34,9 @@ final class UniversalQueue: NSObject {
     var openVideo: ((String, String?) -> PlayerWindowController?)?   // (link, title) → a video window beside the music window
     var showList: (() -> Void)?                        // the music window's Up Next list (a queue-driven video window's ⌥⌘U)
     var control = MusicAppControl()                    // Music/Spotify commands and Spotify's play-by-URI
+    // 4.0: a command to any other app, through macOS's Now Playing — AppDelegate sends it only while that app is the one
+    // playing (false otherwise). Only ever as part of an Up Next list you built: the hand-off at the end of its item.
+    var slotCommand: (NowPlayingRequest, String) -> Bool = { _, _ in false }
     var frontmostApp: () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
     var appIsRunning: (String) -> Bool = { !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty }
     var resolveEpisode: (String, @escaping (PodcastEpisode?) -> Void) -> Void = { PodcastDirectory.episode($0, completion: $1) }
@@ -68,7 +71,7 @@ final class UniversalQueue: NSObject {
             onChange?()
         case .slotIn(let app):
             var q = PlayQueue(kind: .list, name: "Up Next", items: [mirror(current, app: app)])
-            q.handBack = app
+            q.handBack = Playback.handsBack(app) ? app : nil
             q.insert(items, .later)
             leave(for: nil)
             queue = q; held = false
@@ -77,6 +80,8 @@ final class UniversalQueue: NSObject {
             followedSince = Date(); awaiting = nil
             if followed == nil { awaiting = (title: nil, since: Date()) }
             onChange?()
+        case .afterVideo:
+            add(items, placement, route: .start, current: current)   // AppDelegate adopts the window first (adopt); never reached
         case .start:
             var q = PlayQueue(kind: .list, name: "Up Next", items: [])
             q.insert(items, .later)
@@ -148,7 +153,7 @@ final class UniversalQueue: NSObject {
         switch item.source {
         case .audio:          playNative(item)
         case .podcast:        playPodcast(item)
-        case .spotify, .music: playExternal(item)
+        case .spotify, .music, .app: playExternal(item)
         case .web, .file:     playVideo(item)
         }
         onChange?()
@@ -161,7 +166,7 @@ final class UniversalQueue: NSObject {
         let nextIsVideo = next.map { $0.source == .web || $0.source == .file } ?? false
         if !nextIsVideo { closeVideo() }
         if case .external(let app) = engine, next.flatMap({ Self.app(for: $0) }) != app {
-            control.perform(.command(.pause), bundleID: app) { _ in }
+            send(.command(.pause), to: app)
         }
         followed = nil; awaiting = nil
         engine = .idle
@@ -173,8 +178,16 @@ final class UniversalQueue: NSObject {
         queue = nil; held = false
         keep(nil)                                          // played to its end: nothing to resume
         show?(nil)
-        if let app = back, appIsRunning(app) { control.perform(.command(.play), bundleID: app) { _ in } }
+        if let app = back, appIsRunning(app) { send(.command(.play), to: app) }
         onChange?()
+    }
+    // A command for the app an item plays in: Music/Spotify by AppleScript, any other app through Now Playing.
+    private func send(_ request: NowPlayingRequest, to app: String, completion: ((Bool) -> Void)? = nil) {
+        if Playback.addressable(app) { control.perform(request, bundleID: app) { completion?($0) } }
+        else {
+            let sent = slotCommand(request, app)   // not inside `completion?(…)`: optional chaining would skip the call
+            completion?(sent)
+        }
     }
     // The music window closed: the queue ends. A queued video keeps playing as an ordinary player; Music/Spotify resume
     // only if Watch had paused them and nothing of Watch's is still playing.
@@ -196,11 +209,16 @@ final class UniversalQueue: NSObject {
         switch item.source {
         case .spotify: return SpotifyLink.bundleID
         case .music:   return musicID
+        case .app:     return String(item.url.dropFirst(QueueItem.appPrefix.count))
         default:       return nil
         }
     }
     // "What the app is playing", the queue's first item when it slots in.
     private func mirror(_ info: NowPlayingInfo?, app: String) -> QueueItem {
+        guard Playback.addressable(app) else {   // 4.0: a browser tab, QuickTime, any other app
+            return QueueItem(url: QueueItem.appPrefix + app, title: info?.title ?? ArtworkActions.appName(app),
+                             subtitle: info?.artist ?? ArtworkActions.appName(app), duration: info?.duration, source: .app)
+        }
         let url = app == SpotifyLink.bundleID ? "spotify:" : QueueItem.musicPrefix
         return QueueItem(url: url, title: info?.title ?? ArtworkActions.appName(app), subtitle: info?.artist, duration: info?.duration,
                          source: app == SpotifyLink.bundleID ? .spotify : .music)
@@ -218,7 +236,7 @@ final class UniversalQueue: NSObject {
             NSSound.beep(); self.advance()                     // couldn't play it there: go on
         }
         if let script = script { control.playScript(script, app: app, completion: done) }
-        else { control.perform(.command(.play), bundleID: app, completion: done) }   // the song it was on: carry on
+        else { send(.command(.play), to: app, completion: done) }   // the song (or video) it was on: carry on
     }
     // Every report from the music apps (adapter and broadcasts), while the queue's current item plays in one of them.
     func externalChanged(_ info: NowPlayingInfo?) {
@@ -234,13 +252,13 @@ final class UniversalQueue: NSObject {
         guard let song = followed else { if let i = info, i.appBundleID == app { follow(i) }; return }
         let fallback = followedSince.map { Date().timeIntervalSince($0) }
         switch Handoff.judge(song: song, report: info, app: app, now: Date(), fallback: fallback,
-                             frontmost: frontmostApp() == app, running: appIsRunning(app)) {
+                             frontmost: frontmostApp() == app, running: appIsRunning(app), musicApp: Playback.addressable(app)) {
         case .none:
             if let i = info, i.appBundleID == app, i.itemKey == song.itemKey { followed = i }
         case .finished, .skipped:
             // The app has moved on to its own next song: hold that one for the hand-back, from its start.
-            control.perform(.command(.pause), bundleID: app) { _ in }
-            control.perform(.seek(0), bundleID: app) { _ in }
+            send(.command(.pause), to: app)
+            if Playback.rewindsAtHandOff(app) { send(.seek(0), to: app) }
             followed = nil
             engine = .idle                                   // already paused: leaving it needs nothing more
             advance()
@@ -407,14 +425,30 @@ final class UniversalQueue: NSObject {
     // MARK: videos
 
     private func playVideo(_ item: QueueItem) {
-        engine = .video
-        let mine = token
         let pc: PlayerWindowController
         if let existing = video { pc = existing; pc.load(item.url) }
         else {
             guard let opened = openVideo?(item.url, item.title) else { advance(); return }
             pc = opened
         }
+        attach(pc, item)
+    }
+    // 4.0: Play Next / Add to Up Next while one of Watch's own videos plays (not one from Up Next): that video becomes the
+    // list's first item and its window plays the rest after it — instead of a second window starting over it.
+    func adopt(_ pc: PlayerWindowController, items: [QueueItem], _ placement: PlayQueue.Placement) {
+        guard queue == nil, !items.isEmpty else { return }
+        let playing = QueueItem(url: pc.sourceURL, title: pc.mediaTitle, duration: pc.playbackDuration)
+        var q = PlayQueue(kind: .list, name: "Up Next", items: [playing])
+        q.insert(items, placement)
+        token += 1
+        queue = q; held = false
+        if let first = queue?.current { attach(pc, first) }
+        onChange?()
+    }
+    // The window plays the queue's current item: its end, Next/Previous and closing come here.
+    private func attach(_ pc: PlayerWindowController, _ item: QueueItem) {
+        engine = .video
+        let mine = token
         video = pc
         pc.onEnded = { [weak self] in
             guard let self = self, self.token == mine else { return }

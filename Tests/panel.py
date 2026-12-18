@@ -95,7 +95,7 @@ def media_fixtures(folder):
 with tempfile.TemporaryDirectory(prefix='watch-panel-') as scratch:
     scratch = pathlib.Path(scratch)
     sources = []
-    for source in sorted((root / 'Sources').glob('*.swift')):
+    for source in sorted((root / 'Sources').rglob('*.swift')):
         text = source.read_text()
         if source.name == 'main.swift':
             text = text.split('// MARK: - Entry point')[0]

@@ -145,8 +145,45 @@ func checkQueue() {
 
     expect(QueueRoute.pick(queueRunning: true, playingApp: "com.apple.Music") == .add, "a running queue takes additions")
     expect(QueueRoute.pick(queueRunning: false, playingApp: "com.spotify.client") == .slotIn("com.spotify.client"), "Spotify playing: slot in")
-    expect(QueueRoute.pick(queueRunning: false, playingApp: "com.apple.podcasts") == .start && QueueRoute.pick(queueRunning: false, playingApp: nil) == .start,
-           "otherwise a new queue")
+    // 4.0: adding never interrupts, whatever plays (Jacob's 2026-12-18 report: a browser tab was interrupted).
+    expect(QueueRoute.pick(queueRunning: false, playingApp: "com.google.Chrome") == .slotIn("com.google.Chrome"),
+           "a browser tab playing: slot in after it, never over it")
+    expect(QueueRoute.pick(queueRunning: false, playingApp: "com.apple.QuickTimePlayerX") == .slotIn("com.apple.QuickTimePlayerX")
+           && QueueRoute.pick(queueRunning: false, playingApp: "com.apple.podcasts") == .slotIn("com.apple.podcasts"),
+           "QuickTime or Podcasts playing: slot in")
+    expect(QueueRoute.pick(queueRunning: false, playingApp: "com.google.Chrome", playingVideo: 2) == .afterVideo(2),
+           "one of Watch's own videos playing: after it, in its window")
+    expect(QueueRoute.pick(queueRunning: true, playingApp: nil, playingVideo: 0) == .add, "a running queue still takes additions first")
+    expect(QueueRoute.pick(queueRunning: false, playingApp: Playback.ownID) == .start && QueueRoute.pick(queueRunning: false, playingApp: "") == .start
+           && QueueRoute.pick(queueRunning: false, playingApp: nil) == .start, "nothing else playing: a new queue")
+    expect(Playback.addressable("com.apple.Music") && Playback.handsBack("com.spotify.client") && !Playback.addressable("com.google.Chrome")
+           && !Playback.handsBack("com.apple.QuickTimePlayerX") && !Playback.rewindsAtHandOff("com.google.Chrome"),
+           "only Music and Spotify take addressed commands and carry on afterwards")
+
+    // Another app's item at the end: browsers and video apps often just stop instead of moving on.
+    func tab(_ title: String, elapsed: Double?, playing: Bool) -> NowPlayingInfo {
+        NowPlayingInfo(title: title, artist: nil, album: nil, bundleID: "com.google.Chrome", isPlaying: playing, duration: 200,
+                       elapsed: elapsed, elapsedAt: now, rate: 1)
+    }
+    func judgeTab(_ ours: NowPlayingInfo, _ report: NowPlayingInfo?, running: Bool = true) -> Handoff.Event {
+        Handoff.judge(song: ours, report: report, app: "com.google.Chrome", now: now, fallback: nil, frontmost: false,
+                      running: running, musicApp: false)
+    }
+    let battlecry = tab("Battlecry", elapsed: 120, playing: true)
+    expect(judgeTab(battlecry, tab("Battlecry", elapsed: 199, playing: false)) == .finished, "a tab stopped at the end of its video: finished")
+    expect(judgeTab(battlecry, tab("Battlecry", elapsed: 60, playing: false)) == .none, "a tab paused part-way: nothing")
+    expect(judgeTab(battlecry, tab("Next Song", elapsed: 1, playing: true)) == .skipped, "the page moved on early: a skip")
+    expect(judgeTab(tab("Battlecry", elapsed: 198, playing: true), tab("Autoplayed", elapsed: 0, playing: true)) == .finished,
+           "the page autoplayed its next video at the end: finished")
+    expect(judgeTab(battlecry, nil) == .detached, "the tab's report went away early: Watch lets go instead of waiting forever")
+    expect(judge(early1, nil) == .none, "…while Music going quiet early still waits")
+    expect(judge(early1, song("Ours", elapsed: 199, at: now, playing: false)) == .finished, "Music paused at the very end: finished")
+
+    // Another app's item in the list is only a place-holder: never saved for after a relaunch.
+    let withApp = PlayQueue(kind: .list, name: "Up Next", items: [QueueItem(url: "app:com.google.Chrome", title: "Battlecry"),
+                                                                    QueueItem(url: "https://youtu.be/tL8XpxpxDEw", title: "Next")])
+    expect(MediaSource.of("app:com.google.Chrome") == .app && MediaSource.app.isExternal, "app items play in their own app")
+    expect(withApp.snapshot?.items.map(\.title) ?? [] == ["Next"], "the snapshot keeps only what Watch can play again")
 }
 
 // 3.24: what macOS's Now Playing shows of Watch's, pausing a music app while Watch plays, and Up Next after a relaunch.

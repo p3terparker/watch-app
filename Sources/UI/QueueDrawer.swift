@@ -409,6 +409,7 @@ final class QueueRowView: NSTableCellView {
         case .spotify: return "Spotify"
         case .music:   return "Music"
         case .podcast: return "Podcast"
+        case .app:     return ArtworkActions.appName(String(item.url.dropFirst(QueueItem.appPrefix.count)))
         case .file:    return "File"
         case .audio:   return item.url.hasPrefix("/") || item.url.hasPrefix("file://") ? "File" : VideoLinks.site(item.url)
         case .web:     return VideoLinks.site(item.url)
