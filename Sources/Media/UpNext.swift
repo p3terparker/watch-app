@@ -184,7 +184,10 @@ final class UniversalQueue: NSObject {
     // A command for the app an item plays in: Music/Spotify by AppleScript, any other app through Now Playing.
     private func send(_ request: NowPlayingRequest, to app: String, completion: ((Bool) -> Void)? = nil) {
         if Playback.addressable(app) { control.perform(request, bundleID: app) { completion?($0) } }
-        else { completion?(slotCommand(request, app)) }
+        else {
+            let sent = slotCommand(request, app)   // not inside `completion?(…)`: optional chaining would skip the call
+            completion?(sent)
+        }
     }
     // The music window closed: the queue ends. A queued video keeps playing as an ordinary player; Music/Spotify resume
     // only if Watch had paused them and nothing of Watch's is still playing.

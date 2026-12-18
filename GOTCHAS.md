@@ -9,6 +9,10 @@
 > be paused through Now Playing (`NowPlayingRemote.send`), which reaches whichever app holds it — so check `electedApp` first.
 > Browsers often just stop at the end of a video instead of moving on: "paused at the end" counts as finished.
 
+> **`optional?(sideEffect())` never runs the side effect when the optional is nil** *(Watch 4.0 · 2026-12-18)*
+> Swift skips evaluating the arguments of an optional-chained call. `completion?(slotCommand(...))` sent nothing when no completion
+> was passed — the GUI check for the browser hand-off caught it. Do the work first, then `completion?(result)`.
+
 > **A browser's YouTube sign-in isn't always in "Default"** *(Watch 4.0 · 2026-12-18)*
 > yt-dlp's `--cookies-from-browser chrome` reads `Chrome/Default`; a Mac whose only profile is "Profile 1" fails with "could not
 > find chrome cookies database". `BrowserCookies` looks for the profiles that hold a `Cookies` file; never pass a browser/profile
