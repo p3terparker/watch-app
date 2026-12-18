@@ -65,12 +65,14 @@ enum ArtworkActions {
             } else { NSWorkspace.shared.open(url) }
         } catch { NSAlert(error: error).runModal() }
     }
-    // Open Artwork · Open Full Screen (the row only) · Copy · Save… · Open in Preview — then Search YouTube · Show ‹App›.
+    // Open in Floating Window · Open Full Screen (the row only) · Copy · Save… · Open in Preview — then Search YouTube · Show ‹App›.
     static func menuItems(_ info: NowPlayingInfo, open: (() -> Void)?, fullScreen: (() -> Void)?, search: @escaping (String) -> Void) -> [NSMenuItem] {
         var items: [NSMenuItem] = []
+        // 3.28: anything playing opens in the floating window, with or without a picture.
+        if let open = open { items.append(ClosureMenuItem("Open in Floating Window", handler: open)) }
+        if let fullScreen = fullScreen { items.append(ClosureMenuItem("Open Full Screen", handler: fullScreen)) }
+        if open != nil || fullScreen != nil, info.artwork == nil { items.append(.separator()) }
         if info.artwork != nil {
-            if let open = open { items.append(ClosureMenuItem("Open Artwork", handler: open)) }
-            if let fullScreen = fullScreen { items.append(ClosureMenuItem("Open Full Screen", handler: fullScreen)) }
             items.append(ClosureMenuItem("Copy Artwork") { ArtworkActions.copy(info) })
             items.append(ClosureMenuItem("Save Artwork…") { ArtworkActions.save(info) })
             items.append(ClosureMenuItem("Open in Preview") { ArtworkActions.openInPreview(info) })

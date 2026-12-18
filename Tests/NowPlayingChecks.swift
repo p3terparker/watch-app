@@ -442,24 +442,30 @@ func checkPlaybackControls() {
     expect(NowPlayingRemote { _ in nil }.send(.command(.play)) == nil, "no adapter: nothing sent")
 }
 
-// The music window follows music only; Music/Spotify broadcasts; commands addressed to the app.
+// What the panel and the floating window show; Music/Spotify broadcasts; commands addressed to the app.
 func checkMusicSources() {
     let own: Set<String> = ["com.jacob.watch"]
     func source(_ bundle: String, parent: String? = nil, type: String? = nil) -> NowPlayingInfo {
         NowPlayingInfo(title: "T", bundleID: bundle, parentBundleID: parent, isPlaying: true, mediaType: type)
     }
-    expect(source("com.apple.Music").isMusicSource(ignoring: own) && source("com.spotify.client").isMusicSource(ignoring: own), "Music and Spotify are music")
-    expect(source("com.apple.podcasts").isMusicSource(ignoring: own), "Podcasts counts (audio)")
-    expect(!source("com.google.Chrome").isMusicSource(ignoring: own) && !source("com.apple.Safari").isMusicSource(ignoring: own), "browsers never")
-    expect(!source("com.apple.WebKit.GPU").isMusicSource(ignoring: own), "a web page's media process never")
-    expect(!source("com.apple.WebKit.GPU", parent: "com.jacob.watch").isMusicSource(ignoring: own) && !source("com.jacob.watch").isMusicSource(ignoring: own), "Watch's own playback never")
-    expect(!source("com.apple.WebKit.GPU", parent: "com.apple.Safari", type: "MRMediaRemoteMediaTypeMusic").isMusicSource(ignoring: own), "a browser stays out even when it says music")
-    expect(source("com.example.player", type: "MRMediaRemoteMediaTypeMusic").isMusicSource(ignoring: own), "an unknown app that says it plays music counts")
-    expect(!source("com.example.player").isMusicSource(ignoring: own) && !source("com.apple.TV", type: "video").isMusicSource(ignoring: own), "an unknown or video app doesn't")
-    var withType = song("Typed", bundle: "com.example.player"); withType["mediaType"] = "MRMediaRemoteMediaTypeMusic"
-    expect(info(NowPlayingInfo.parse(line: adapterLine(withType), ignoring: [])).map { $0.isMusicSource(ignoring: own) } == true, "media type read from the stream")
-    expect(info(NowPlayingInfo.parse(line: adapterLine(song("Own", bundle: "com.jacob.watch")), ignoring: []))?.isMusicSource(ignoring: own) == false,
-           "with nothing ignored, Watch's own report arrives — and is not music")
+    // 3.28: anything that plays is shown — browsers and video apps included — except Watch's own playback.
+    expect(source("com.apple.Music").isShowable(ignoring: own) && source("com.spotify.client").isShowable(ignoring: own), "Music and Spotify are shown")
+    expect(source("com.google.Chrome").isShowable(ignoring: own) && source("com.apple.Safari").isShowable(ignoring: own), "browsers are shown")
+    expect(source("com.apple.WebKit.GPU", parent: "com.apple.Safari", type: "video").isShowable(ignoring: own), "a Safari tab (its media process) is shown")
+    expect(source("com.apple.TV", type: "video").isShowable(ignoring: own) && source("com.example.player").isShowable(ignoring: own), "video and unknown apps are shown")
+    expect(!source("com.apple.WebKit.GPU").isShowable(ignoring: own), "a web media process with no app to name isn't")
+    expect(!source("com.apple.WebKit.GPU", parent: "com.jacob.watch").isShowable(ignoring: own) && !source("com.jacob.watch").isShowable(ignoring: own), "Watch's own playback never")
+    expect(info(NowPlayingInfo.parse(line: adapterLine(song("Own", bundle: "com.jacob.watch")), ignoring: []))?.isShowable(ignoring: own) == false,
+           "with nothing ignored, Watch's own report arrives — and is not shown")
+    // A paused report from another app never hides one that is still playing.
+    var track = source("com.apple.Music"), tab = source("com.apple.WebKit.GPU", parent: "com.apple.Safari")
+    expect(NowPlayingInfo.replaces(tab, over: nil) && NowPlayingInfo.replaces(tab, over: track), "a playing tab replaces the song")
+    tab.isPlaying = false
+    expect(!NowPlayingInfo.replaces(tab, over: track), "a paused tab doesn't push aside a playing song")
+    track.isPlaying = false
+    expect(NowPlayingInfo.replaces(tab, over: track), "…but does once the song is paused too")
+    var samePaused = source("com.apple.Music"); samePaused.isPlaying = false; track.isPlaying = true
+    expect(NowPlayingInfo.replaces(samePaused, over: track), "the same app pausing always updates")
 
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     let music: [AnyHashable: Any] = ["Name": "Song", "Artist": "Artist", "Album": "Album", "Player State": "Playing", "Total Time": 241_000]

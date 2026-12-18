@@ -132,3 +132,11 @@ Acceptance: deterministic `VolumeGesture`/`VolumeHover` (slop, relative level, c
 - No permission is needed (other windows' frames only, from the window list). Resizing, the music window's full-screen drag and the Tile/placement logic are unchanged.
 
 Acceptance: deterministic `WindowEdges`/`EdgeAxis`/`EdgeDrag` checks (the stop sets, overlap only, hold and break, pull-back, re-arm, resting on an edge, a fast throw, a whole drag against a window then the screen's right and top); manual: the feel on a real Mac with a trackpad and a mouse, against other apps' windows and a second display.
+
+## Watch 3.28: whatever plays, everywhere (requested 2026-12-18)
+
+- The panel's Now Playing row, the menu-bar line and the floating window show what plays in any other app, browsers included (a YouTube tab in Safari reports through Safari's web-content process; it is named and brought forward as Safari). Only Watch's own playback stays out. A paused report from one app never replaces another app that is still playing; the same app's reports always update.
+- The row: artwork or video thumbnail (16:9 kept for thumbnails, square for album art), title, "Artist · App · Paused", and a 12 pt three-bar indicator in the accent colour that bobs while playing (still, dimmed and low while paused; still with Reduce Motion), then ⤢. Click, ⤢ or right-click ▸ Open in Floating Window opens it in the floating window, with or without artwork.
+- The menu-bar line: a single click does what the icon does; a double-click opens what it shows in the floating window (the first click has opened the panel; the window takes its spot). Nothing waits for a possible second click.
+
+Acceptance: deterministic `isShowable`/`replaces` checks (browsers, Safari's WebKit process, video apps, Watch's own, parentless WebKit, paused vs playing, same app); GUI harness: the bars' state, Safari and Chrome tabs taking the row and the window (thumbnail, named after the browser), a paused tab leaving a playing song, Watch's own video leaving it, a playing browser video controllable while it holds the slot, the ticker's double-click opening the window; manual: YouTube in real Safari/Chrome with artwork, the double-click feel in a real menu bar.

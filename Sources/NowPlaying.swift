@@ -36,23 +36,20 @@ struct NowPlayingInfo: Equatable {
         return remaining ? "-" + text : text
     }
 
-    // The music window follows music only: a known music/audio app, or any other app that says it's playing audio.
-    // Never a browser, a WebKit process (web pages, Watch's own web views) or Watch itself (`own`) — videos keep their
-    // own windows, so a YouTube video never replaces the song.
-    static let musicApps: Set<String> = [
-        "com.apple.Music", "com.apple.iTunes", "com.spotify.client", "com.apple.podcasts", "com.tidal.desktop", "com.deezer.deezer-desktop",
-        "com.amazon.music", "com.pandora.desktop", "tv.plex.plexamp", "com.cider.app", "sh.cider.electron", "com.swinsian.Swinsian",
-        "com.coppertino.Vox", "app.doppler.Doppler", "com.audirvana.Audirvana-Studio", "com.audirvana.Audirvana-Origin"]
-    static let browsers: Set<String> = [
-        "com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.google.Chrome", "com.google.Chrome.canary", "org.chromium.Chromium",
-        "com.brave.Browser", "com.microsoft.edgemac", "company.thebrowser.Browser", "org.mozilla.firefox", "com.operasoftware.Opera",
-        "com.vivaldi.Vivaldi", "com.kagi.kagimacOS"]
-    func isMusicSource(ignoring own: Set<String>) -> Bool {
-        let ids = [bundleID, parentBundleID].compactMap { $0 }
-        if ids.contains(where: { own.contains($0) || Self.browsers.contains($0) || $0.hasPrefix("com.apple.WebKit") }) { return false }
-        if Self.musicApps.contains(appBundleID) { return true }
-        let type = mediaType?.lowercased() ?? ""
-        return type.contains("music") || type.contains("audio")
+    // 3.28: the panel's Now Playing row, the menu-bar line and the floating window show whatever plays anywhere — a browser
+    // tab (YouTube in Safari), a video app, Music — except Watch's own playback (its windows already show it). A web page's
+    // media process counts only with a parent app that isn't Watch: one without a parent can't be named or brought forward.
+    func isShowable(ignoring own: Set<String>) -> Bool {
+        if own.contains(bundleID) || parentBundleID.map({ own.contains($0) }) == true { return false }
+        if bundleID.hasPrefix("com.apple.WebKit") && parentBundleID == nil { return false }
+        return true
+    }
+    // Whether a report about another app replaces what's shown: something playing always does; something paused doesn't push
+    // aside another app that is still playing (a paused YouTube tab never hides the song Music is playing). The same app's
+    // reports always replace.
+    static func replaces(_ incoming: NowPlayingInfo, over shown: NowPlayingInfo?) -> Bool {
+        guard let shown = shown, shown.appBundleID != incoming.appBundleID else { return true }
+        return incoming.isPlaying || !shown.isPlaying
     }
 
     // A browser's media is reported by its web-content process; the parent is the app to name and bring forward.

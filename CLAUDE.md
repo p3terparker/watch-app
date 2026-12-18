@@ -1,6 +1,6 @@
 # Watch App
 
-A "plays almost any video" menu-bar player. **Current: v3.27.**
+A "plays almost any video" menu-bar player. **Current: v3.28.**
 Binary `Watch` · bundle `com.jacob.watch` · hotkey **⌥⌘Y** ·
 frameworks: Cocoa, WebKit, Carbon, ServiceManagement, **AVKit, AVFoundation, MediaPlayer**.
 
@@ -71,8 +71,8 @@ monitor in `Sources/NowPlaying.swift` (tested by `test.sh`); window, controls an
 **Build 51:** YouTube never falls back to its web page (that page caused the ads, the missing click zones and the video
 thumbnail in the music window): `PlayerFailureView` with yt-dlp's reason, one signed-in retry for bot/age checks when a
 YouTube Account is connected, `PlaybackLog`. **Quality follows the window** (`StreamLadder` H.264 ladder in the bridge's
-master + `preferredMaximumResolution` on resize; "Playing at 720p" in the menu). The music window is **music only**
-(`NowPlayingInfo.isMusicSource`; Music/Spotify distributed notifications keep it current while a video holds the slot;
+master + `preferredMaximumResolution` on resize; "Playing at 720p" in the menu). The music window was **music only** until 3.28
+(`NowPlayingInfo.isMusicSource`, removed in 3.28; Music/Spotify distributed notifications keep it current while a video holds the slot;
 Music/Spotify commands by AppleScript to that app, `MusicAppControl`) and uses the player's `PlayerSurfaceView`/`PlayerZone`
 (centre = play/pause, sides ∓10 s, top/bottom middle = full screen). `WindowManager.freeFrame`/`keepClear`: players and the
 music window open beside each other, never on top (cascade only when the screen is full). Pure parts in `Sources/StreamSupport.swift` (tested). UX_SPEC's **Always works** list
@@ -91,7 +91,7 @@ that phase keeps the number; bump it only when a new phase starts or the user sa
 holds the stable `vX.Y` release(s) and at most one pre-release, **Current build** (tag `current-build`), which each passing
 push replaces; there are no per-version previews. A stable release is made by running the **Promote to stable** workflow
 (`promote.yml`, see docs/RELEASE.md) once `docs/releases/vX.Y.md` is on `main`. The installer is named with the release
-number: `package.sh` makes `dist/Watch-<version>.dmg` (e.g. `Watch-3.27.dmg`).
+number: `package.sh` makes `dist/Watch-<version>.dmg` (e.g. `Watch-3.28.dmg`).
 **3.21 — Up Next under the music window:** `PlayQueue`/`QueueItem` (+ `MediaSource`, `SpotifyLink`) moved to
 `Sources/Queue.swift` with Play Next/Later insertion, edits, sections and `handBack` (tested); `Sources/Handoff.swift` has the
 pure song-boundary reducer and `QueueRoute` (tested). `UniversalQueue` (`Sources/UpNext.swift`) plays the current item in
@@ -173,6 +173,16 @@ playback → the next plan from the same spot (then the failure card); stopped 2
 error log goes to `playback.log` (`stallReason`). **Playlists** (`YouTube.loadPublicFirst`) are read without cookies first, signed in only
 if that fails and an account is connected (`PlaylistFailure`, `SearchSupport.swift`, tested) — an unreadable Chrome profile no longer
 breaks public lists and Mixes.
+
+**3.28 — whatever plays, everywhere:** the panel's Now Playing row, the menu-bar line and the floating (music) window now show
+whatever plays in any app — a YouTube tab in Safari/Chrome (reported by its `com.apple.WebKit…` process with the browser as parent),
+video apps, Music — via `NowPlayingInfo.isShowable` (only Watch's own playback and a parentless WebKit process are left out) and
+`NowPlayingInfo.replaces` (a paused report never pushes aside another app that is still playing; also applied to Music/Spotify
+broadcasts). Both pure + tested. The row has a playing indicator (`PlayingBarsView`, `Sources/PlayingBars.swift`: three bars that bob
+while playing, rest dimmed when paused, still with Reduce Motion), keeps a video thumbnail's wide shape, and a click / ⤢ / "Open in
+Floating Window" opens anything in the floating window, with or without artwork (the app icon stands in). Double-clicking the menu-bar
+line opens it there too (`MenuBarTicker.handleClick(count:)` → `AppDelegate.openNowPlayingWindow`; the first click has already opened the
+panel, whose spot the window takes, so no click waits).
 
 **Working routine (the owner's standing rules, 2026-10-30):** for each batch of changes asked for: make them, push to the session's
 `claude/` branch (that publishes the **Current build** pre-release once the tests pass), and when the build is finalized and

@@ -3050,6 +3050,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDele
     var nowPlayingInfo: NowPlayingInfo?
     var nowPlayingImage: NSImage?               // decoded once per artwork change
     var nowPlayingRow: NSStackView!
+    private(set) var nowPlayingBars: PlayingBarsView?     // the row's playing indicator (checked by the harness)
     var ticker: MenuBarTicker?                  // 3.26: the song in the menu bar (Prefs.showTicker)
     var artworkWindow: ArtworkWindowController?
     // The universal queue under the music window (UpNext.swift) and its drop-down list (QueueDrawer.swift).
@@ -3467,16 +3468,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDele
         let parts: [String?] = [info.artist, ArtworkActions.appName(info.appBundleID), info.isPlaying ? nil : "Paused"]
         let meta = parts.compactMap { $0 }.joined(separator: " · ")
         let picture = nowPlayingImage ?? ArtworkActions.appIcon(info.appBundleID) ?? sym("music.note")
-        var open: NSView?
-        if info.artwork != nil {
-            open = ClosureButton(symbol: "arrow.up.left.and.arrow.down.right", tip: "Open Artwork") { [weak self] _ in self?.openArtwork() }
-        }
-        let row = BrowseRowView(thumb: nil, title: info.title, meta: meta, accessory: open, compact: true, image: picture, square: true)
+        // 3.28: bars that move while it plays (still when paused), then ⤢ to open it in the floating window.
+        let bars = PlayingBarsView(); bars.playing = info.isPlaying
+        let open = ClosureButton(symbol: "arrow.up.left.and.arrow.down.right", tip: "Open in a Floating Window") { [weak self] _ in self?.openArtwork() }
+        let accessory = NSStackView(views: [bars, open]); accessory.spacing = 6; accessory.alignment = .centerY
+        nowPlayingBars = bars
+        // A video's thumbnail keeps its wide shape; album artwork is square.
+        let wide = nowPlayingImage.map { $0.size.height > 0 && $0.size.width / $0.size.height > 1.2 } ?? false
+        let row = BrowseRowView(thumb: nil, title: info.title, meta: meta, accessory: accessory, compact: true, image: picture, square: !wide)
         let tip: [String?] = [info.title, info.artist, info.album]
         row.toolTip = tip.compactMap { $0 }.joined(separator: " — ")
-        row.onClick = { [weak self] in
-            if info.artwork == nil { ArtworkActions.showApp(info) } else { self?.openArtwork() }
-        }
+        row.onClick = { [weak self] in self?.openArtwork() }
         row.onMenu = { [weak self] in
             let m = NSMenu()
             ArtworkActions.menuItems(info, open: { self?.openArtwork() }, fullScreen: { self?.openArtwork(fullScreen: true) },
@@ -3486,14 +3488,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDele
         nowPlayingRow.addArrangedSubview(row)
         row.widthAnchor.constraint(equalTo: nowPlayingRow.widthAnchor).isActive = true
     }
-    // macOS's single "now playing" report. Only music apps (NowPlayingInfo.isMusicSource) reach the row and the music
-    // window: a video — in a browser, a web page, or Watch's own player — never replaces the song. Nothing playing at all
-    // clears the music only when it was the music app that stopped.
+    // macOS's single "now playing" report. 3.28: whatever plays — Music, a YouTube tab in Safari or Chrome, a video app —
+    // reaches the row, the menu-bar line and the floating window (NowPlayingInfo.isShowable); only Watch's own playback stays
+    // out (its windows show it). A paused report never pushes aside another app that is still playing
+    // (NowPlayingInfo.replaces). Nothing playing at all clears it only when it was the shown app that stopped.
     func nowPlayingChanged(_ info: NowPlayingInfo?) {
         let previous = electedApp
         electedApp = info?.appBundleID
         if let info = info {
-            if info.isMusicSource(ignoring: Self.ownBundleIDs) { setMusic(info) }
+            if info.isShowable(ignoring: Self.ownBundleIDs), NowPlayingInfo.replaces(info, over: nowPlayingInfo) { setMusic(info) }
         } else if previous != nil, previous == nowPlayingInfo?.appBundleID {
             setMusic(nil)
         }
@@ -3526,6 +3529,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDele
             return
         }
         let merged = NowPlayingInfo.merge(heard, onto: nowPlayingInfo)
+        guard NowPlayingInfo.replaces(merged, over: nowPlayingInfo) else { return }   // a paused song never hides a playing tab
         let newTrack = merged.itemKey != nowPlayingInfo?.itemKey
         setMusic(merged)
         refreshControllable()
@@ -3557,8 +3561,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDele
     }
     // The artwork window takes the panel's spot and the panel hides, as with the first video; it then follows the music.
     // `fullScreen` (the row's Open Full Screen) goes straight on to macOS full screen.
+    // 3.28: also without artwork (the window shows the app's icon until a picture comes).
     func openArtwork(fullScreen: Bool = false) {
-        guard let info = nowPlayingInfo, info.artwork != nil else { return }
+        guard let info = nowPlayingInfo else { return }
         let viewer = artworkWindow ?? makeArtworkWindow()
         presentMusicWindow(viewer, upNext.ownInfo ?? info, takePanelSpot: true)
         refreshControllable()
@@ -3949,8 +3954,22 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDele
             ticker?.hide(); ticker = nil
             return
         }
-        if ticker == nil { ticker = MenuBarTicker { [weak self] in self?.togglePanel() } }
+        if ticker == nil {
+            ticker = MenuBarTicker(onClick: { [weak self] in self?.togglePanel() },
+                                   onDoubleClick: { [weak self] in self?.openNowPlayingWindow() })
+        }
         ticker?.show(line, playing: info.isPlaying)
+    }
+    // 3.28: double-clicking the menu-bar line opens what it shows in the floating window, as the panel's row does: the queue's own
+    // item, else what another app plays. The line's first click has opened the panel by then; the window takes its spot.
+    func openNowPlayingWindow() {
+        if let own = upNext.ownInfo {
+            let viewer = artworkWindow ?? makeArtworkWindow()
+            presentMusicWindow(viewer, own, takePanelSpot: true)
+            refreshControllable()
+        } else {
+            openArtwork()
+        }
     }
     // Which videos get a ★ / ✓ — read once per redraw.
     struct LibraryMarks {
