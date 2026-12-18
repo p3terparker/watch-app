@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory(prefix='Watch clean install ') as temp:
     check(run(boundary + ['check']).count(': true ') == 4, 'production readiness check runs all four relocated tools')
     config = home / '.config/yt-dlp/config'; config.parent.mkdir(parents=True)
     config.write_text('--invalid-configuration-must-be-ignored\n')
-    check(run(boundary + ['--version']).strip() == '2026.10.26', 'bundled Python works without Python/PATH or host configuration')
+    check(run(boundary + ['--version']).strip() == '2026.12.06', 'bundled Python works without Python/PATH or host configuration')
     check(run([helpers / 'deno', 'eval', 'console.log(6 * 7)']).strip() == '42', 'bundled JavaScript runtime executes offline')
     ffmpeg, probe = helpers / 'ffmpeg', helpers / 'ffprobe'
     source = home / 'fixture.mp4'

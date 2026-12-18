@@ -2,6 +2,14 @@
 
 ## Watch
 
+> **YouTube's 1080p/720p links answering 403 were yt-dlp's TV client, not the bridge** *(Watch · 2026-12-10)*
+> yt-dlp 2026.10.26 picks most formats from the `tv_samsung` client (`c=TVHTML5` in the link). Since YouTube's 2026-11-23 player its
+> EJS solver fails ("a.addOnDisposeCallback is not a function"), and those links answer HTTP 403 to everyone — even yt-dlp's own
+> downloader — while the `visionos` client's (`c=VISIONOS`) play. TV-client links also carry `available_at` (the pre-roll ad's end;
+> 403 before it), which yt-dlp's downloader sleeps for. Watch now ships yt-dlp 2026.12.06, waits for `available_at` (`StreamWait`),
+> and on a 403 for the best rendition or the audio reads once more with `youtube:player_client=visionos`. Check a link's `c=` first
+> when YouTube refuses a stream; `Tests/youtube_probe.py` prints it.
+
 > **Spotify can't be "liked" from Watch — AppleScript has no command for it** *(Watch · 2026-10-30)*
 > Music has `favorited` (older versions `loved`) on a track, so the music window's ★ works there (`AppVolume.favouriteReadScript`; the
 > script tries `favorited` inside `try` and falls back to `loved` through `run script`, because an unknown term is a compile error that
@@ -268,3 +276,14 @@ Watch's should hold them: nothing of Watch's open, or only paused Watch players 
 (`AppDelegate.ownBundleIDs`), so the music window keeps following Music through its broadcasts. Pausing Music for Watch's
 playback is not a click unless `play()` started it: it uses `performIfAllowed` (never prompts).
 
+## Watch 3.27 — YouTube files: declare the peak, expect a stray 403
+
+HLS's BANDWIDTH is the peak segment rate. yt-dlp's `tbr` is an average (YouTube's 1080p of a music video: 3038 kb/s declared,
+4334 kb/s peak), so the bridge measures both from the sidx (`SegmentIndex`). YouTube's CDN occasionally answers a ranged read with
+403 for one rendition while the others work; a second read usually succeeds (`fetchIndex` retries once). Long renditions themselves
+are fine: 3 h and 10 h files (8.8 MB playlists, sidx past 64 KB) and media past byte 4 GB play at start, middle and end in
+`Tests/youtube_probe.py`. Playback that fails after it started reloads the video (`recoverMidPlay`) rather than freezing.
+AVPlayer can also sit on a black picture forever without reporting `.failed` (seen on a long video after 3.27's first build):
+`StallWatch` moves to the next plan after 25 s and logs AVPlayer's own error log — read `playback.log` for the cause.
+Playlists must not need cookies: a public list or Mix read with an unreadable browser profile failed with yt-dlp's "could not find chrome
+cookies database"; `loadPublicFirst` reads plainly first.
