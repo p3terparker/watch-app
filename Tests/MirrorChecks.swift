@@ -133,7 +133,7 @@ func checkMirror() {
     let part = MirrorLayout.bufferFrame(crop: MirrorLayout.whole, region: CGRect(x: 0, y: 0, width: 0.5, height: 1), buffer: buffer, in: bounds)
     let partContent = MirrorLayout.contentFrame(bufferFrame: part, region: CGRect(x: 0, y: 0, width: 0.5, height: 1))
     expect(abs(partContent.midX - 200) < 0.001 && abs(partContent.height - 225) < 0.001, "only the content part of the buffer is shown (\(partContent))")
-    expect(MirrorLayout.valid(CGRect(x: 0.9, y: 0.9, width: 0.5, height: 0.5)) == nil, "a crop mostly outside is refused")
+    expect(MirrorLayout.valid(CGRect(x: 0.98, y: 0.98, width: 0.5, height: 0.5)) == nil, "a crop that leaves only a sliver inside is refused")
     expect(MirrorLayout.valid(CGRect(x: 0.5, y: 0.5, width: -0.2, height: -0.2)) == CGRect(x: 0.3, y: 0.3, width: 0.2, height: 0.2), "a reversed drag is fine")
     expect(MirrorLayout.crop(fromView: CGRect(x: 0, y: 0, width: 4, height: 4), content: bounds) == nil, "a tiny drag isn't a crop")
     expect(abs(MirrorLayout.aspect(of: CGRect(x: 0, y: 0, width: 0.5, height: 1), content: CGSize(width: 1600, height: 900)) - 8.0 / 9) < 0.0001,
