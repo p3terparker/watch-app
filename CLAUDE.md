@@ -1,8 +1,8 @@
 # Watch App
 
-A "plays almost any video" menu-bar player. **Current: v3.28.**
+A "plays almost any video" menu-bar player. **Current: v3.29.**
 Binary `Watch` · bundle `com.jacob.watch` · hotkey **⌥⌘Y** ·
-frameworks: Cocoa, WebKit, Carbon, ServiceManagement, **AVKit, AVFoundation, MediaPlayer**.
+frameworks: Cocoa, WebKit, Carbon, ServiceManagement, **AVKit, AVFoundation, MediaPlayer, ScreenCaptureKit**.
 
 **What it is now:** the dropdown is a **control panel**: one field (search YouTube or paste a link; ⬇ Download beside it), download
 progress, videos open in browser tabs (Safari + Chromium via AppleScript + in-page JS), and recently-copied
@@ -183,6 +183,18 @@ while playing, rest dimmed when paused, still with Reduce Motion), keeps a video
 Floating Window" opens anything in the floating window, with or without artwork (the app icon stands in). Double-clicking the menu-bar
 line opens it there too (`MenuBarTicker.handleClick(count:)` → `AppDelegate.openNowPlayingWindow`; the first click has already opened the
 panel, whose spot the window takes, so no click waits).
+
+**3.29 — Mirror a Window (macOS 14+):** another app's window, live, in a Watch player window (ScreenCaptureKit), chosen only in
+Apple's window picker (`SCContentSharingPicker`; never a window list, so no Screen Recording prompt of Watch's own) on a click: panel
+••• ▸ Mirror a Window…, or Show Live Picture… / the Now Playing row's pip button (only that app's windows; not music apps). Watch crops
+to the part of the window that moves once it is stable and video-shaped (`MotionRegionFinder`), the window takes its shape; Find the
+Video Again / Adjust Crop… / Show Whole Window / Choose Another Window…. Clicks, keys and the bar act on the app through Now Playing
+(only while it is the now-playing app). No audio captured. Browsers stop painting a fully covered/minimised window — the mirror says
+so (`MirrorVisibility`). Pure parts `Sources/MirrorSupport.swift` (tested), the rest `Sources/WindowMirror.swift`; a mirror is a
+`PlayerWindowController` without AVPlayer (`isMirror`; `WindowManager.videoPlayers` for anything about Watch's own playback).
+**Separate previews:** a commit message with `[preview]` publishes its build as its own pre-release "Preview: Watch X.Y" (tag
+`preview-X.Y`) and leaves the Current build alone; `watch-update.sh --preview X.Y` installs it. 3.29 is published that way (the
+owner asked, 2026-12-18, not to replace the Current build or update the Mac with it yet).
 
 **Working routine (the owner's standing rules, 2026-10-30):** for each batch of changes asked for: make them, push to the session's
 `claude/` branch (that publishes the **Current build** pre-release once the tests pass), and when the build is finalized and

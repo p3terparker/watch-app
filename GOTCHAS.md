@@ -287,3 +287,23 @@ AVPlayer can also sit on a black picture forever without reporting `.failed` (se
 `StallWatch` moves to the next plan after 25 s and logs AVPlayer's own error log — read `playback.log` for the cause.
 Playlists must not need cookies: a public list or Mix read with an unreadable browser profile failed with yt-dlp's "could not find chrome
 cookies database"; `loadPublicFirst` reads plainly first.
+
+## Watch 3.29 — mirroring another app's window
+
+- **Use Apple's picker, not a window list.** Listing windows (`SCShareableContent`) needs the Screen Recording permission, which macOS 15
+  re-asks for every month, and capturing without the picker makes macOS 15 warn that the app "is requesting to bypass the system private
+  window picker". `SCContentSharingPicker` (macOS 14) lets the user choose one window per mirror; keep `isActive` true only while picking or
+  mirroring, or Watch sits in the system's screen-sharing menu for nothing. Which app/window was picked: `SCContentFilter.includedWindows`
+  (15.2+); before that only the app Watch asked for is known (no hints, no window title).
+- **Browsers stop painting covered videos.** WebKit and Chromium treat a fully covered, minimised or other-Space window as hidden and stop
+  drawing the video layer (WebKit bug 331092), so the capture shows black or a frozen picture while the sound plays on. There is no
+  public way to tell a browser it's being captured. Watch can only say so: `MirrorVisibility` from CGWindowList bounds (no permission).
+- **Window size changes come in the frame details, not as an event.** Read `SCStreamFrameInfo.contentRect` / `.contentScale` /
+  `.scaleFactor`: the window's pixels are `contentRect.size / contentScale × scaleFactor` (as OBS's mac-capture does), and the content
+  sits in `contentRect × scaleFactor` of the buffer. Ask for the new size with `updateConfiguration` or the picture is scaled.
+- **Don't let the capture pool reuse what's on screen**: keep the `CVPixelBuffer` of the frame shown until the next one replaces it.
+- **Positioning the frame instead of `contentsRect`** (`MirrorLayout.bufferFrame`): the crop is top-left based like the pixels, AppKit
+  frames are bottom-left; one pure function does the flip, so nothing depends on how `contentsRect`'s y axis runs on macOS.
+- Copy-protected (FairPlay/Widevine) video is blacked out in every capture by design; nothing to fix.
+- A mirror is a `PlayerWindowController` with no AVPlayer: anything that counts "Watch is playing" must use `WindowManager.videoPlayers`
+  (systemTick: Now Playing publishing, media keys, Music pause/resume), and its frame must not become the remembered player size.

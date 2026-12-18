@@ -3,6 +3,7 @@
 #
 #   watch-update              the newest passing build (the "Current build" pre-release)
 #   watch-update --stable     the release marked Latest instead
+#   watch-update --preview X.Y  a separate preview of version X.Y (the "Preview: Watch X.Y" pre-release)
 #   watch-update --dry-run    say what it would do; change nothing
 #   watch-update --force      reinstall even if this build is already installed
 #   watch-update --uninstall-agent  remove the 10-minute background checker an earlier version of this script could install
@@ -24,17 +25,23 @@ STATE_DIR="$HOME/Library/Application Support/Watch Updater"
 STATE="$STATE_DIR/installed"
 LABEL="com.jacob.watch-updater"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
-channel="current-build"; dry=0; force=0; agent=""
+channel="current-build"; dry=0; force=0; agent=""; want_preview=0
 for arg in "$@"; do
+    if [ "$want_preview" = 1 ]; then
+        [[ "$arg" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "watch-update: --preview needs a version like 3.29" >&2; exit 2; }
+        channel="preview-$arg"; want_preview=0; continue
+    fi
     case "$arg" in
         --stable)  channel="latest" ;;
+        --preview) want_preview=1 ;;
         --dry-run) dry=1 ;;
         --force)   force=1 ;;
         --uninstall-agent) agent="$arg" ;;
-        -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "watch-update: unknown option $arg (try --help)" >&2; exit 2 ;;
     esac
 done
+[ "$want_preview" = 0 ] || { echo "watch-update: --preview needs a version like 3.29" >&2; exit 2; }
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'watch-update: %s\n' "$*" >&2; exit 1; }
