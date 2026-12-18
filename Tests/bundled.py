@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory(prefix='Watch clean install ') as temp:
             raise AssertionError(f'{args[0]} returned {result.returncode}: {result.stderr[-3000:]}')
         return result.stdout
     shutil.copy2(ROOT / 'Tests/MediaToolsMain.swift', home / 'main.swift')
-    subprocess.run(['xcrun', 'swiftc', str(ROOT / 'Sources/MediaTools.swift'), str(home / 'main.swift'), '-o', str(home / 'boundary')], check=True)
+    subprocess.run(['xcrun', 'swiftc', str(ROOT / 'Sources/Core/MediaTools.swift'), str(home / 'main.swift'), '-o', str(home / 'boundary')], check=True)
     boundary = [home / 'boundary', helpers]
     check(run(boundary + ['check']).count(': true ') == 4, 'production readiness check runs all four relocated tools')
     config = home / '.config/yt-dlp/config'; config.parent.mkdir(parents=True)

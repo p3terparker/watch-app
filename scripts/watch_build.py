@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Standalone Watch build, test and DMG packaging. Never installs implicitly."""
 import argparse
+import re
 import json
 import os
 from pathlib import Path
@@ -133,7 +134,7 @@ def build_app(app, manifest, architectures, output, identity):
         resources = bundle / "Contents/Resources"
         macos.mkdir(parents=True)
         resources.mkdir()
-        sources = sorted((directory / "Sources").glob("*.swift"))
+        sources = sorted((directory / "Sources").rglob("*.swift"))
         compile_binary(sources, macos / info["CFBundleExecutable"], app, manifest, architectures, scratch)
         icon = directory / "AppIcon.icns"
         if icon.exists():
@@ -185,8 +186,13 @@ def metadata(config):
         raise ValueError('Invalid Watch executable metadata')
     if info['LSMinimumSystemVersion'] != config['minimum_macos']:
         raise ValueError('Minimum macOS differs from scripts/app.json')
-    if not (ROOT / 'Sources/main.swift').is_file():
+    if not (ROOT / 'Sources/App/main.swift').is_file():
         raise ValueError('Missing Watch entrypoint')
+    # Sources/Core is plain logic: no windows, no AppKit, so all of it runs in test.sh without the app.
+    for source in sorted((ROOT / 'Sources/Core').glob('*.swift')):
+        for line in source.read_text().splitlines():
+            if re.match(r'\s*import\s+(AppKit|Cocoa|AVKit|WebKit|Carbon|ScreenCaptureKit|MediaPlayer)\b', line):
+                raise ValueError('{} imports a UI framework; Sources/Core must stay plain logic'.format(source.relative_to(ROOT)))
     if not config['frameworks'] or len(config['frameworks']) != len(set(config['frameworks'])):
         raise ValueError('Invalid framework list')
     return ROOT, info

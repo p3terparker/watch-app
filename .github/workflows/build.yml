@@ -33,7 +33,7 @@ jobs:
       - name: Type-check the app
         id: compile
         continue-on-error: true
-        run: xcrun swiftc -typecheck -swift-version 5 -target arm64-apple-macos13.0 Sources/*.swift
+        run: xcrun swiftc -typecheck -swift-version 5 -target arm64-apple-macos13.0 $(find Sources -name "*.swift" | sort)
 
       - name: Unit and tooling tests
         id: unit
