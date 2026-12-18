@@ -45,12 +45,19 @@ enum YouTube {
         c.queryItems = (c.queryItems ?? []).filter { $0.name != "authuser" } + [URLQueryItem(name: "authuser", value: account)]
         return c.url?.absoluteString ?? raw
     }
+    // The browser(s) to read the YouTube sign-in from: the one chosen in Preferences, or ("auto") every browser here that
+    // has a cookie store (4.0: any browser yt-dlp can read, not only Safari and Chrome).
     static func cookieSources() -> [String] {
-        switch Prefs.cookieSource { case "safari": return ["safari"]; case "chrome": return ["chrome"]; default: return ["safari", "chrome"] }
+        if Prefs.cookieSource != "auto" { return [Prefs.cookieSource] }
+        let here = BrowserCookies.installedHere().map { $0.browser.key }
+        return here.isEmpty ? ["safari", "chrome"] : here
     }
     static func cookieArgs(_ browser: String) -> [String] {
-        let profile = Prefs.browserProfile
-        return ["--cookies-from-browser", profile.isEmpty || browser == "safari" ? browser : "\(browser):\(profile)"]
+        ["--cookies-from-browser", BrowserCookies.argument(browser, profile: Prefs.browserProfile)]
+    }
+    // Whether the chosen browser has a sign-in to read at all — no point retrying (and hiding YouTube's reason) without one.
+    static func signInAvailable() -> Bool {
+        cookieSources().contains { BrowserCookies.availableHere($0, profile: Prefs.browserProfile) }
     }
     @discardableResult
     static func loadJSON(_ args: [String], timeout: TimeInterval? = nil, completion: @escaping ([String: Any]?, String) -> Void) -> YtDlpTask {

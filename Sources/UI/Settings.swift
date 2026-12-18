@@ -68,7 +68,7 @@ final class SettingsController: NSObject, NSTextFieldDelegate {
         ytStatus.textColor = on ? .systemGreen : .secondaryLabelColor
         signInButton.title = on ? "Sign In Again…" : "Sign In…"
         signOutButton.isEnabled = on
-        cookiePopup.selectItem(at: ["auto", "safari", "chrome"].firstIndex(of: Prefs.cookieSource) ?? 2)
+        cookiePopup.selectItem(at: Self.cookieKeys.firstIndex(of: Prefs.cookieSource) ?? 0)
         accountField.stringValue = Prefs.youtubeAccount; profileField.stringValue = Prefs.browserProfile
     }
     func show() {
@@ -160,7 +160,9 @@ final class SettingsController: NSObject, NSTextFieldDelegate {
         let acctButtons = NSStackView(views: [spacer, signInButton, signOutButton, check]); acctButtons.spacing = 8
         stack.addArrangedSubview(acctButtons)
         cookiePopup = NSPopUpButton(frame: .zero, pullsDown: false)
-        cookiePopup.addItems(withTitles: ["Auto: Safari, then Chrome", "Safari", "Chrome"])
+        // 4.0: every browser yt-dlp can read; the ones with a sign-in store on this Mac say so.
+        let here = Set(BrowserCookies.installedHere().map { $0.browser.key })
+        cookiePopup.addItems(withTitles: ["Automatic: any browser with a sign-in"] + BrowserCookies.browsers.map { here.contains($0.key) ? $0.name : "\($0.name) (no sign-in found)" })
         cookiePopup.target = self; cookiePopup.action = #selector(cookieChanged)
         stack.addArrangedSubview(row("Signed in via:", cookiePopup))
         accountField = NSTextField(string: Prefs.youtubeAccount)
@@ -168,7 +170,7 @@ final class SettingsController: NSObject, NSTextFieldDelegate {
         accountField.delegate = self; accountField.widthAnchor.constraint(equalToConstant: 300).isActive = true
         stack.addArrangedSubview(row("Account:", accountField))
         profileField = NSTextField(string: Prefs.browserProfile)
-        profileField.placeholderString = "Chrome profile: Default, Profile 2, …"
+        profileField.placeholderString = "Default, Profile 1, … (Chrome, Brave, Edge…)"
         profileField.delegate = self; profileField.widthAnchor.constraint(equalToConstant: 300).isActive = true
         stack.addArrangedSubview(row("Browser profile:", profileField))
         signInLabel = note("Watch never sees your password — it uses the YouTube sign-in from that browser for History and Playlists. Sign Out only disconnects Watch; your browser stays signed in.")
@@ -182,7 +184,8 @@ final class SettingsController: NSObject, NSTextFieldDelegate {
         stack.addArrangedSubview(guideRow)
     }
     @objc private func openGuide() { app?.openWelcome() }
-    @objc private func cookieChanged() { Prefs.cookieSource = ["auto", "safari", "chrome"][max(0, cookiePopup.indexOfSelectedItem)]; refreshYouTube() }
+    private static let cookieKeys = ["auto"] + BrowserCookies.browsers.map { $0.key }
+    @objc private func cookieChanged() { Prefs.cookieSource = Self.cookieKeys[max(0, cookiePopup.indexOfSelectedItem)]; refreshYouTube() }
     func controlTextDidChange(_ n: Notification) {
         guard let f = n.object as? NSTextField else { return }
         if f === accountField { Prefs.youtubeAccount = f.stringValue }

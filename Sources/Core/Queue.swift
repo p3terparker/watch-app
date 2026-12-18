@@ -13,6 +13,8 @@ enum MediaSource: String, Codable, Equatable {
     case spotify    // a Spotify song or episode, played by the Spotify app
     case music      // a song in the Music app, played by Music
     case podcast    // a podcast episode: its audio, played by Watch in the music window, resuming where it was left (3.22)
+    case app        // 4.0: what another app was playing when Up Next slotted in after it (a browser tab, QuickTime…):
+                    // "app:<bundle id>". Watch can't start it again, only let it carry on.
 
     static let audioExtensions: Set<String> = ["mp3", "m4a", "m4b", "aac", "wav", "aif", "aiff", "aifc", "caf", "flac"]
 
@@ -20,6 +22,7 @@ enum MediaSource: String, Codable, Equatable {
         let s = url.trimmingCharacters(in: .whitespacesAndNewlines)
         if SpotifyLink.isSpotify(s) { return .spotify }
         if s.hasPrefix(QueueItem.musicPrefix) { return .music }
+        if s.hasPrefix(QueueItem.appPrefix) { return .app }
         if PodcastLinks.isEpisode(s) { return .podcast }       // an Apple Podcasts episode link: its audio is looked up
         if s.hasPrefix("/") || s.hasPrefix("file://") {
             let path = s.hasPrefix("file://") ? (URL(string: s)?.path ?? s) : s
@@ -29,7 +32,7 @@ enum MediaSource: String, Codable, Equatable {
         return audioExtensions.contains(ext) && looksLikeURL(s) ? .audio : .web
     }
     // Played by another app (Music, Spotify) rather than Watch.
-    var isExternal: Bool { self == .spotify || self == .music }
+    var isExternal: Bool { self == .spotify || self == .music || self == .app }
 }
 
 // Spotify links: a song or episode becomes the `spotify:track:…` / `spotify:episode:…` URI the app plays; albums,
@@ -73,6 +76,7 @@ struct QueueSnapshot: Codable, Equatable {
 }
 
 struct QueueItem: Codable, Equatable, Identifiable {
+    static let appPrefix = "app:"         // 4.0: another app's item, "app:<bundle id>" (MediaSource.app)
     static let musicPrefix = "music:"     // a song in the Music app: "music:<persistent ID>", or "music:" for "what Music plays"
     var id = UUID()
     var url: String
@@ -225,7 +229,7 @@ struct PlayQueue {
         var kept: [QueueItem] = [], current = 0
         for (i, index) in order.enumerated() {
             let item = items[index]
-            if item.url == QueueItem.musicPrefix || item.url == "spotify:" { continue }
+            if item.url == QueueItem.musicPrefix || item.url == "spotify:" || item.source == .app { continue }
             if i < pos { current += 1 }                          // what already played stays, before the cursor
             kept.append(item)
         }

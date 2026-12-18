@@ -48,6 +48,8 @@ final class PlayerWindowController: NSObject, NSWindowDelegate, WKNavigationDele
     private var lastPlaybackError: String?           // AVPlayer's reason when the last native plan failed
     private var askedOtherClients = false            // this load already re-read with StreamWait.otherClients after a 403
     private var resolvedSignedIn = false             // the last read used the connected account's cookies
+    private var unsignedError: String?               // 4.0: YouTube's answer to the read without cookies, kept for the card
+    private var signInBrowser = ""                   // 4.0: the browser whose sign-in the retry read ("Chrome", "Safari"…)
     private let failureView = PlayerFailureView()    // "Couldn't play this video in Watch" + why — never YouTube's own page
     private var endObserver: NSObjectProtocol?
     // Resume where this video was left off (PlaybackPositions). An explicit `t=` wins over the saved spot.
@@ -291,13 +293,20 @@ final class PlayerWindowController: NSObject, NSWindowDelegate, WKNavigationDele
     // yt-dlp itself gives up after 60 s, and the failure card explains.
     // `otherClients`: the second read after YouTube refused the first read's links (StreamWait.otherClients).
     private func resolve(_ token: Int, signedIn: Bool, otherClients: Bool = false) {
-        let cookies = signedIn ? YouTube.cookieArgs(YouTube.cookieSources().first ?? "safari") : []
+        let sources = YouTube.cookieSources()
+        let browser = sources.first { BrowserCookies.availableHere($0, profile: Prefs.browserProfile) } ?? sources.first ?? "safari"
+        let cookies = signedIn ? YouTube.cookieArgs(browser) : []
+        signInBrowser = BrowserCookies.browser(browser)?.name ?? Prefs.cookieBrowserName
+        if !signedIn { unsignedError = nil }
         resolvedSignedIn = signedIn
         resolveTask = resolveStream(sourceURL, cookies: cookies, extra: otherClients ? StreamWait.otherClients : []) { [weak self] res, error in
             guard let self = self, token == self.loadToken else { return }
             self.resolveTask = nil
             guard let res = res, !res.plans.isEmpty else {
                 if !signedIn, self.youtubeID != nil, Prefs.youtubeConnected, PlaybackFailure.wantsSignIn(error) {
+                    self.unsignedError = error
+                    // No sign-in to read in the chosen browser: say so with YouTube's own reason instead of a cookie error.
+                    guard YouTube.signInAvailable() else { self.couldNotPlay(token, error: error, signedIn: false, noSignIn: true); return }
                     self.loadingLabel.stringValue = "Trying with your YouTube account…"
                     self.resolve(token, signedIn: true)
                     return
@@ -374,9 +383,9 @@ final class PlayerWindowController: NSObject, NSWindowDelegate, WKNavigationDele
     // Nothing native worked. YouTube: say why in Watch's own window, with Try Again / Open in Browser / Copy Details —
     // never YouTube's web player (ads, signed out, no Watch controls). Other sites: their page, the only way to show
     // them. Every failure is logged (PlaybackLog) so "Copy Details" or the log can be sent on.
-    private func couldNotPlay(_ token: Int, error: String, signedIn: Bool) {
+    private func couldNotPlay(_ token: Int, error: String, signedIn: Bool, noSignIn: Bool = false) {
         guard token == loadToken else { return }
-        PlaybackLog.shared.append("\(sourceURL) — \(error.isEmpty ? "no reason given" : error)\(signedIn ? " (signed in)" : "")")
+        PlaybackLog.shared.append("\(sourceURL) — \(error.isEmpty ? "no reason given" : error)\(signedIn ? " (signed in)" : noSignIn ? " (no sign-in found in \(signInBrowser))" : "")")
         guard youtubeID != nil else {
             if let u = URL(string: sourceURL) { ensureWebView().load(URLRequest(url: u)) }
             return
@@ -384,10 +393,15 @@ final class PlayerWindowController: NSObject, NSWindowDelegate, WKNavigationDele
         teardownAVPlayer(); teardownWebView(); hideLoading()
         let version = Bundle.main.infoDictionary.map { "\($0["CFBundleShortVersionString"] ?? "?") (\($0["CFBundleVersion"] ?? "?"))" } ?? "?"
         let offerSignIn = PlaybackFailure.wantsSignIn(error) && !Prefs.youtubeConnected
+        let first = signedIn ? unsignedError : nil
         let text = offerSignIn ? "YouTube wants to check you're not a bot. Sign in once (your browser's YouTube session) and Watch plays it directly."
-                               : PlaybackFailure.reason(error)
+                 : noSignIn ? PlaybackFailure.afterSignIn(first: error, retry: nil, browser: signInBrowser)
+                 : first.map { PlaybackFailure.afterSignIn(first: $0, retry: error, browser: signInBrowser) }
+                 ?? PlaybackFailure.reason(error)
         let details = "Watch \(version) · macOS \(ProcessInfo.processInfo.operatingSystemVersionString)\n\(sourceURL)\n"
-            + "Signed in: \(signedIn ? "yes" : "no")\n\(error.isEmpty ? "No reason given" : error)"
+            + "Signed in: \(signedIn ? "yes (\(signInBrowser))" : noSignIn ? "no sign-in found in \(signInBrowser)" : "no")\n"
+            + (first.map { "Without sign-in: \($0)\nWith sign-in: " } ?? "")
+            + (error.isEmpty ? "No reason given" : error)
         failureView.show(reason: text, details: details, offerSignIn: offerSignIn)
     }
     private func playAsset(_ asset: AVURLAsset, bridge: DashHLSBridge? = nil, token: Int) {

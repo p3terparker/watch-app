@@ -1,63 +1,75 @@
 # Watch — where everything lives
 
-A menu-bar **"plays almost any video" player** for macOS. Swift (`Sources/main.swift` plus `Downloads.swift`, `PlaybackPositions.swift`, `Library.swift`, `Links.swift`, `SearchSupport.swift`, `Tiling.swift`, `PlayerZones.swift`, `MediaTools.swift`, `Welcome.swift`, `NowPlaying.swift`, `ArtworkWindow.swift`, `ArtworkStyle.swift`, `StreamSupport.swift`, `Queue.swift`, `Handoff.swift`, `UpNext.swift`, `QueueDrawer.swift`, `Podcasts.swift`, `MusicLibrary.swift`, `SystemNowPlaying.swift`, `Marquee.swift`, `MenuBarTicker.swift`, `PlayingBars.swift`, `WindowEdges.swift`, `MirrorSupport.swift` and `WindowMirror.swift`), compiled with `swiftc`, locally signed (ad-hoc by default). Current version **3.29** — native AVKit playback for YouTube (HD + live), in-app
+A menu-bar **"plays almost any video" player** for macOS. Swift, compiled with `swiftc` (`scripts/watch_build.py` compiles every file under `Sources/`), locally signed (ad-hoc by default). Current version **4.0** — native AVKit playback for YouTube (HD + live), in-app
 downloads, YouTube search / History / Playlists in the panel (absorbed from the retired Tube app), an
 **Up Next** list per player window (Next/Previous · Autoplay · Repeat All/One · Shuffle), and a small library:
 watched marks, Favourites and playlist progress — plus a **Now Playing** row showing what other apps play, whose artwork
 opens in a window that follows the music. See `docs/FEATURES.md` for the feature changelog and
 `./CLAUDE.md` for gotchas/build notes; this file is the function-level code map.
 
+## Code layout (4.0)
+Watch 4 split the old 9,000-line `main.swift` into topic files in five folders. The rule that keeps them apart:
+- `Sources/Core/` — plain logic with no AppKit/AVKit/WebKit (the build fails if a Core file imports one): links, queue,
+  rule table (`Handoff.swift`: `QueueRoute`, `Playback`, `Handoff.judge`, `OwnPlayback`), Now Playing parsing, layouts,
+  `BrowserCookies.swift` (4.0: which browser/profile holds a YouTube sign-in). `test.sh` compiles **only** Core + `Tests/*Checks.swift`.
+- `Sources/Media/` — playback and the network/process boundary: `DashHLSBridge`, `StreamResolver` (`resolveStream`), `YouTube`,
+  `YtDlp`, `UpNext` (`UniversalQueue`).
+- `Sources/System/` — macOS services: `MediaMonitor` (browser tabs), `SystemNowPlaying` (Control Center / media keys).
+- `Sources/UI/` — windows and views: player window, music/artwork window, panel views, Up Next list, Preferences, sign-in,
+  window manager, mirror.
+- `Sources/App/` — `main.swift` (entry point only; `Tests/panel.py` appends the GUI harness to it), `Prefs.swift`,
+  `AppDelegate.swift` and its extensions `AppDelegate+Panel/Browse/Music/UpNext.swift`.
+
 ## Files
-- `Sources/main.swift` — AppKit UI, playback, browser integration, and yt-dlp boundary.
-- `Sources/Downloads.swift` — download queue and format/probe decisions; `test.sh` tests it against a fake process boundary.
-- `Sources/PlaybackPositions.swift` — resume positions (see below); `test.sh` tests it against a throwaway defaults suite.
-- `Sources/Library.swift` — watched marks (`WatchedVideos`), Favourites (`FavouriteVideo` / `Favourites`) and playlist
+- `Sources/Core/Downloads.swift` — download queue and format/probe decisions; `test.sh` tests it against a fake process boundary.
+- `Sources/Core/PlaybackPositions.swift` — resume positions (see below); `test.sh` tests it against a throwaway defaults suite.
+- `Sources/Core/Library.swift` — watched marks (`WatchedVideos`), Favourites (`FavouriteVideo` / `Favourites`) and playlist
   progress (`PlaylistProgress`), plus the `.watchLibraryChanged` notification name (see "Library" below). Foundation
   only; `test.sh` covers it against a throwaway defaults suite.
-- `Sources/Links.swift` — URL helpers, which copied links count as videos (`VideoLinks`), `LinkInfo`, and the Recent Links
+- `Sources/Core/Links.swift` — URL helpers, which copied links count as videos (`VideoLinks`), `LinkInfo`, and the Recent Links
   store (`ClipboardLink` / `ClipboardLinkStore`). Foundation only; `test.sh` covers it.
-- `Sources/SearchSupport.swift` — the field's input rules (`OmniboxInput`), main-thread `LiveSearch` debounce (350 ms; cancellation revision; no automatic links/paths/composition), `RecentSearches`, `SearchFailure`, `SearchCache`.
+- `Sources/Core/SearchSupport.swift` — the field's input rules (`OmniboxInput`), main-thread `LiveSearch` debounce (350 ms; cancellation revision; no automatic links/paths/composition), `RecentSearches`, `SearchFailure`, `SearchCache`.
   Foundation only; `test.sh` covers it.
-- `Sources/Tiling.swift` — Tile Windows geometry: `Tiling.grid(count:in:)` (the column count giving the largest 16:9
+- `Sources/Core/Tiling.swift` — Tile Windows geometry: `Tiling.grid(count:in:)` (the column count giving the largest 16:9
   windows, centred, short last row centred) and `readingOrder(_:columns:)` (which window takes which slot).
   Foundation + CoreGraphics only; `test.sh` covers it.
-- `Sources/PlayerZones.swift` — `PlayerZone.at(_:in:)`: which third of the player a click hit (top row + bottom middle
+- `Sources/Core/PlayerZones.swift` — `PlayerZone.at(_:in:)`: which third of the player a click hit (top row + bottom middle
   = resize, centre = play/pause, left/right below the top = skip back/forward), and the music window's `MusicZone.at(_:in:)`
   (3.20: far-edge strips, 15% of the width ≥ 36 pt, skip; the rest is `.main`). 3.25: `MusicZone.doubleClickWindow` (0.3 s) /
   `clickMargin` (0.02 s) / `window(system:)` and `MusicClicks` (`press(at:first:)` → the click run's length: a click joins the run
   only within the window of the one before). Foundation + CoreGraphics; `test.sh` covers it.
-- `Sources/NowPlaying.swift` — what another app is playing (see "Now Playing" below): `NowPlayingInfo` (+ `parse(line:ignoring:)`,
+- `Sources/Core/NowPlaying.swift` — what another app is playing (see "Now Playing" below): `NowPlayingInfo` (+ `parse(line:ignoring:)`,
   file naming), `LineBuffer`, `NowPlayingAdapter` (bundled paths, arguments, clean environment) and `NowPlayingMonitor` (the
   demand-driven adapter process). Foundation only; `test.sh` covers it with fixture lines and a `/bin/sh` stand-in.
-- `Sources/ArtworkWindow.swift` — `ArtworkActions` (Copy / Save / Open in Preview / Show ‹App› / the shared menu items) and
+- `Sources/UI/ArtworkWindow.swift` — `ArtworkActions` (Copy / Save / Open in Preview / Show ‹App› / the shared menu items) and
   `ArtworkWindowController` (the floating artwork window, incl. full screen) with its views.
-- `Sources/ArtworkStyle.swift` — full-screen look: `ArtworkPalette.gradient` (the artwork's two main colours from a small RGBA
+- `Sources/Core/ArtworkStyle.swift` — full-screen look: `ArtworkPalette.gradient` (the artwork's two main colours from a small RGBA
   sample, toned for white text), `ArtworkLayout.fullScreen` (artwork + caption rects) and `ArtworkLayout.controlRow` (the music
   window's one row of controls, 3.20) and `ArtworkLayout.revealZone` (3.25: where the pointer reveals/keeps the controls).
   Foundation (+ CoreGraphics);
   `test.sh` covers it.
-- `Sources/Queue.swift` (3.21) — `MediaSource` (`web`/`file`/`audio`/`spotify`/`music`/`podcast`, `of(_:)`), `SpotifyLink` (song/episode URIs,
+- `Sources/Core/Queue.swift` (3.21) — `MediaSource` (`web`/`file`/`audio`/`spotify`/`music`/`podcast`, `of(_:)`), `SpotifyLink` (song/episode URIs,
   `webURL`), `QueueItem` (id, url, title, subtitle, artwork, duration, source, `added`, `page`, `resumeKey`; Codable), `RepeatMode`, `QueueSections`
   and `PlayQueue` (see "Up Next"). Foundation only; `test.sh` covers it (`Tests/QueueChecks.swift`).
-- `Sources/Handoff.swift` (3.21) — `Handoff.judge` (what a music app's next report means while one of its songs is the
+- `Sources/Core/Handoff.swift` (3.21) — `Handoff.judge` (what a music app's next report means while one of its songs is the
   queue's current item), `Handoff.spotifyPlayScript`, `QueueRoute.pick`; 3.24 `OwnPlayback.pick` (which of Watch's players
   owns macOS's Now Playing) and `MusicPause` (pause a music app while Watch plays / resume it). Foundation only; `test.sh`
   covers it.
-- `Sources/UpNext.swift` (3.21) — `UniversalQueue` (the app-wide queue under the music window and where its item plays),
+- `Sources/Media/UpNext.swift` (3.21) — `UniversalQueue` (the app-wide queue under the music window and where its item plays),
   `OwnPlaybackControl` (the music window's volume/commands for Watch's own item), `SpotifyOEmbed`.
-- `Sources/QueueDrawer.swift` (3.21) — `QueueDrawer` (the drop-down list: child window, `NSTableView`, drag/drop),
-  `QueueTableView`, `QueueRowView`. Its placement is `DrawerLayout` in `Sources/Tiling.swift` (3.22, tested).
-- `Sources/Podcasts.swift` (3.22) — `PodcastEpisode` (+ `page`, `queueItem()`), `PodcastShow`, `PodcastLinks` (Apple Podcasts
+- `Sources/UI/QueueDrawer.swift` (3.21) — `QueueDrawer` (the drop-down list: child window, `NSTableView`, drag/drop),
+  `QueueTableView`, `QueueRowView`. Its placement is `DrawerLayout` in `Sources/Core/Tiling.swift` (3.22, tested).
+- `Sources/Core/Podcasts.swift` (3.22) — `PodcastEpisode` (+ `page`, `queueItem()`), `PodcastShow`, `PodcastLinks` (Apple Podcasts
   show/episode ids, feed-looking links, the Search/Lookup URLs), `ITunesPodcasts` (Search/Lookup JSON), `PodcastFeed` (RSS via
   `XMLParser`, durations, RFC 822 dates) — Foundation only, `test.sh` covers it (`Tests/PodcastChecks.swift`) — and
   `PodcastDirectory` (the network calls: search, a show's episodes via its lookup or feed, one episode by its link).
-- `Sources/SystemNowPlaying.swift` (3.24) — `SystemNowPlaying`: `publish(_:)` (MPNowPlayingInfoCenter: title, artist, album,
+- `Sources/System/SystemNowPlaying.swift` (3.24) — `SystemNowPlaying`: `publish(_:)` (MPNowPlayingInfoCenter: title, artist, album,
   length, position, rate, artwork, playback state; nil clears it and turns the commands off), `handle(_:)`, the
   MPRemoteCommandCenter targets (play, pause, toggle, next, previous, change position) → `onCommand`.
-- `Sources/MusicLibrary.swift` (3.23) — `LibrarySong` (+ `queueItem`: `music:<persistent ID>`), `LibraryAnswer`,
+- `Sources/Core/MusicLibrary.swift` (3.23) — `LibrarySong` (+ `queueItem`: `music:<persistent ID>`), `LibraryAnswer`,
   `MusicLibrary` (`escaped` AppleScript string text, `searchScript`, `parse`, `isPersistentID`, `persistentID(_:)`,
   `playScript`). Foundation only; `test.sh` covers it (`Tests/MusicLibraryChecks.swift`).
-- `Sources/StreamSupport.swift` — `StreamLadder` (the lower H.264 renditions to offer beside yt-dlp's pick; the resolution cap
+- `Sources/Core/StreamSupport.swift` — `StreamLadder` (the lower H.264 renditions to offer beside yt-dlp's pick; the resolution cap
   for a video area; the "720p" label), `PlaybackFailure` (does yt-dlp's error want a signed-in viewer; the reason worth
   showing) and `PlaybackLog` (`~/Library/Logs/Watch/playback.log`, 256 KB, whole lines). Foundation (+ CoreGraphics); `test.sh` covers it.
 - `UX_SPEC.md` — 3.16 interaction contract, 3.17 self-contained distribution acceptance, 3.19 Now Playing, and the
@@ -98,7 +110,7 @@ anywhere, which is what a **new** window starts with.
 `parseYouTube` / `parseSeconds` / `looksLikeURL` / `isLocalMedia` live in `Links.swift` (see "Recent Links").
 
 ### yt-dlp — `YtDlp` (enum)
-- `path` / `process(_:)` delegate to `MediaTools.bundled` (`Sources/MediaTools.swift`). Only `Contents/Helpers` is used; all four helpers must be present.
+- `path` / `process(_:)` delegate to `MediaTools.bundled` (`Sources/Core/MediaTools.swift`). Only `Contents/Helpers` is used; all four helpers must be present.
 - Arguments explicitly select bundled Deno and FFmpeg, ignore host configuration/plugins and disable remote component downloads. PATH excludes Homebrew; Deno caches outside the app. Argument arrays preserve paths with spaces.
 - `capture(_:completion:)` — run to completion off-main, stdout on main (nil on failure).
 - Self-update is removed. `showMediaToolUpdateHelp` explains whole-app replacement so signatures remain valid.
@@ -143,7 +155,7 @@ fallbacks); the completion's second value is yt-dlp's last ERROR line ("" on suc
 - `isPlaylistLink` (→ `VideoLinks.isYouTubePlaylist`), `formatDuration`, `formatViews` — helpers. `video(_:)` falls
   back to `VideoLinks.thumbnail` and sets `YTVideo.isLive` from `live_status`.
 
-### Up Next — `QueueItem` / `RepeatMode` / `PlayQueue` (`Sources/Queue.swift`) / `YouTubeUpNext`
+### Up Next — `QueueItem` / `RepeatMode` / `PlayQueue` (`Sources/Core/Queue.swift`) / `YouTubeUpNext`
 The list Next/Previous walk through; one per player window (see `PlayerWindowController.ensureQueue`) and the universal
 queue under the music window (`UniversalQueue`, below).
 - `PlayQueue` — `kind` (`.list` a panel page or playlist · `.recommended` · `.folder`), `name` (the Up Next
@@ -269,7 +281,7 @@ launch at login, "Media Tool Updates…", **Setup Guide…**. **YouTube Account*
 email, browser profile (`controlTextDidChange` saves live), **Sign In…** (`openSignIn` opens Google's YouTube
 sign-in in that browser, only if installed) and **Check** (`YouTube.checkSignIn`).
 
-### First-launch setup guide — `WelcomeController` (`Sources/Welcome.swift`)
+### First-launch setup guide — `WelcomeController` (`Sources/UI/Welcome.swift`)
 Opens once (`Prefs.hasSeenWelcome`); Preferences ▸ **Setup Guide…** reopens it. Scrollable native guide with Start Watching, optional Connect YouTube, browser-tab permissions and third-party notices. `MediaTools.check()` runs each bundled tool's version command off-main with a timeout; missing/broken tools explain app replacement. No install commands. The installer also includes `FIRST_RUN.txt` as Read Me.txt. Tests inject fixture tools without accessing accounts.
 
 ### YouTube sign-in assistant — `YouTubeSignInController`
@@ -284,7 +296,7 @@ Sign Out (Preferences) only clears `youtubeConnected`, so the browser stays sign
 `showHistory`/`showPlaylists` show `showSignedOut` pages, and `playlistVideos` for pasted links runs without
 cookies.
 
-### Recent Links — `VideoLinks` / `LinkInfo` / `ClipboardLink` / `ClipboardLinkStore` (`Sources/Links.swift`)
+### Recent Links — `VideoLinks` / `LinkInfo` / `ClipboardLink` / `ClipboardLinkStore` (`Sources/Core/Links.swift`)
 - `VideoLinks.classify` — what the clipboard watcher keeps: `.video` (YouTube video/playlist shapes, media file
   extensions) right away; `.maybe` (other `videoSites`: Vimeo, Twitch, TikTok, SoundCloud, X, Reddit, Instagram…)
   only when `probeLink` finds a single video (`!isList`); `.other` (incl. YouTube channel/home pages) ignored.
@@ -305,12 +317,12 @@ cookies.
   case- and accent-insensitive). `all()` shows each video once (merging details of legacy duplicates; pinned if
   either copy is), pinned first, **without rewriting** what's stored.
 
-### Resume positions — `PlaybackPositions` (`Sources/PlaybackPositions.swift`)
+### Resume positions — `PlaybackPositions` (`Sources/Core/PlaybackPositions.swift`)
 One UserDefaults dictionary `playbackPositions`: key → `[seconds, saved-at]`, newest 300 kept. `key(source:youtubeID:)`
 = `yt:<id>` for YouTube (any link shape resumes), the standardized path for local files, else the URL. `save` forgets
 a video under 5 s in or within 15 s of the end (so finished videos start over); unknown duration still saves.
 
-### Library — `WatchedVideos` / `Favourites` / `PlaylistProgress` (`Sources/Library.swift`, 3.15)
+### Library — `WatchedVideos` / `Favourites` / `PlaylistProgress` (`Sources/Core/Library.swift`, 3.15)
 - `WatchedVideos` — UserDefaults `watchedVideos`: video key → marked-at, newest 2000 kept. `threshold(duration:)` =
   90% of the video or its last 15 s (`PlaybackPositions.endMargin`), whichever comes first, never before half-way;
   `noteProgress` (called with every position save; true when it newly marked), `mark` / `unmark`, `isWatched`, `keys()`
@@ -517,7 +529,7 @@ Z-order: video/web view → loading → `surface` → `controls` → "…".
   skip buttons below 150pt wide, the time below 210pt and the volume below 100pt; the time label widens for hour-plus videos
   (`longClock`, `clockWidth`). Live (no duration) → "LIVE" instead of the scrubber. `isScrubbing` = either slider is being
   dragged. `hitTest` ignores clicks while faded out.
-- `ThinSlider` / `GlyphButton` (`Sources/ThinSlider.swift`) — the shared minimal slider (2pt white line, brighter played part,
+- `ThinSlider` / `GlyphButton` (`Sources/UI/ThinSlider.swift`) — the shared minimal slider (2pt white line, brighter played part,
   dot only while hovered/dragged, whole view is the hit area, `onChange(value, finished)`) and borderless SF Symbol button
   (85% white, full on hover, `dimmed`, `onPress`); both ignore clicks while faded out.
 
@@ -679,34 +691,58 @@ pre-release with the DMG (notes: `docs/releases/v<version>-preview.md` + commit 
 Sources and tests are at the repository root. `scripts/watch_build.py` handles this app only; framework/target settings are in `scripts/app.json`. `watch_helpers.py` and installer verification resolve files relative to this repo. No sibling checkout or shared suite scripts are used. MIT applies to Watch code; third-party licenses remain separate. Legacy URL schemes and preference keys are retained for compatibility.
 
 ## 3.26 — ★, menu-bar ticker, volume, full-screen resize
-- `Sources/NowPlaying.swift` `AppVolume.favouriteApps/favouriteReadScript/favouriteWriteScript` — Apple Music's `favorited` (fallback `loved`) of the current track; fixed text, `run script` inside `try`.
-- `Sources/ArtworkWindow.swift` — `MusicAppControl.favourite/setFavourite`; `ArtworkWindowController.refreshFavourite/toggleFavourite/beginVolumeDrag/dragVolume/resizeArtwork`; `ArtworkControlsView.favourite` (★), `setFavourite`, `volumeOpen`, `pointerMoved(at:)`, `collapseVolume`, `endVolumeInteraction`, `layoutParts(animated:)` (the slider stays at zero width beside the speaker while tucked away).
-- `Sources/ArtworkStyle.swift` — `ControlRow.favourite`, `controlRow(favourite:)` (the speaker at the right edge — no slider in the row —, ★ left of shuffle, dropped with the remaining time), `fullScreen(artwork:in:scale:)` (+ `chrome`), `fullScreenScaleRange`, `resizedScale`.
-- `Sources/PlayerZones.swift` — `VolumeGesture` (relative drag, slop, span), `VolumeHover.zone`, `VolumePopup.frame` (where the pop-up panel sits above the speaker).
-- `Sources/ThinSlider.swift` — `ThinSlider.relative/vertical`, `VolumePopupView` (the pop-up panel), `DragButton` (click vs a drag along `dragAxis`; `GlyphButton` is one), used by the music window's speaker and `PlayerControlBar.muteButton`.
-- `Sources/Marquee.swift` (pure, tested) / `Sources/MenuBarTicker.swift` — the ticker; `AppDelegate.refreshTicker/tickerSettingChanged`, `Prefs.showTicker`, `SettingsController.tickerChanged`.
+- `Sources/Core/NowPlaying.swift` `AppVolume.favouriteApps/favouriteReadScript/favouriteWriteScript` — Apple Music's `favorited` (fallback `loved`) of the current track; fixed text, `run script` inside `try`.
+- `Sources/UI/ArtworkWindow.swift` — `MusicAppControl.favourite/setFavourite`; `ArtworkWindowController.refreshFavourite/toggleFavourite/beginVolumeDrag/dragVolume/resizeArtwork`; `ArtworkControlsView.favourite` (★), `setFavourite`, `volumeOpen`, `pointerMoved(at:)`, `collapseVolume`, `endVolumeInteraction`, `layoutParts(animated:)` (the slider stays at zero width beside the speaker while tucked away).
+- `Sources/Core/ArtworkStyle.swift` — `ControlRow.favourite`, `controlRow(favourite:)` (the speaker at the right edge — no slider in the row —, ★ left of shuffle, dropped with the remaining time), `fullScreen(artwork:in:scale:)` (+ `chrome`), `fullScreenScaleRange`, `resizedScale`.
+- `Sources/Core/PlayerZones.swift` — `VolumeGesture` (relative drag, slop, span), `VolumeHover.zone`, `VolumePopup.frame` (where the pop-up panel sits above the speaker).
+- `Sources/UI/ThinSlider.swift` — `ThinSlider.relative/vertical`, `VolumePopupView` (the pop-up panel), `DragButton` (click vs a drag along `dragAxis`; `GlyphButton` is one), used by the music window's speaker and `PlayerControlBar.muteButton`.
+- `Sources/Core/Marquee.swift` (pure, tested) / `Sources/UI/MenuBarTicker.swift` — the ticker; `AppDelegate.refreshTicker/tickerSettingChanged`, `Prefs.showTicker`, `SettingsController.tickerChanged`.
 - `scripts/watch-update.sh` — the Mac-side updater (Current build or `--stable`; `--dry-run`, `--force`; run on demand, no schedule).
-- `Sources/main.swift` `PlayerSurfaceView.dragIsResize/onResizeDrag` — a drag resizes the picture in full screen instead of moving the window.
+- `Sources/UI/PlayerViews.swift` `PlayerSurfaceView.dragIsResize/onResizeDrag` — a drag resizes the picture in full screen instead of moving the window.
 
 ## 3.27 — windows stop at edges
-- `Sources/WindowEdges.swift` (pure, tested by `Tests/WindowEdgesChecks.swift`) — `WindowEdges.stops` (screen edges from inside, other windows' edges from outside, only while they overlap on the other axis), `EdgeAxis.step` (hold, break after `breakDistance`, pass when faster than `passSpeed`, re-arm on the approach side), `EdgeDrag.move` (x then y).
-- `Sources/main.swift` `EdgeTargets.screens/windows(besides:)` — the screens' frames and visible frames; other on-screen layer-0 windows from `CGWindowListCopyWindowInfo` (Cocoa coordinates), skipping the window itself, its child windows and its parent. `PlayerSurfaceView.mouseDown` makes one `EdgeDrag` per drag.
-- `Sources/StreamSupport.swift` `SegmentIndex` (`peak`, `average`; tested) — `DashHLSBridge.Index`; the master playlist's BANDWIDTH / AVERAGE-BANDWIDTH. `DashHLSBridge.fetchIndex` retries `fetchIndexOnce` once; dropped renditions go to `PlaybackLog`. `StreamWait` (tested): `PlayerWindowController.tryNextPlan` waits for the links' `available_at` (or, past `rereadOver`, re-reads); `DashHLSBridge.make(…) { bridge, asset, refused in }` reports a 403 on the best rendition or the audio, and `tryPlan` then calls `resolve(otherClients: true)` once (`StreamWait.otherClients`).
-- `Sources/main.swift` `PlayerWindowController.recoverMidPlay` — `.failed` after ready: save the position, reload (`startLoad`), at most once a minute, else the failure card.
-- `Sources/StreamSupport.swift` `StallWatch` (tested) + `PlayerWindowController.watchForStall/stallReason` — ticks every 2 s per item (not local files): never played for 25 s → `tryNextPlan` from the same spot (or `couldNotPlay`); stopped 20 s with new error-log events → `recoverMidPlay`. Each verdict logs AVPlayer's waiting reason, picture size, variant and last errors.
+- `Sources/Core/WindowEdges.swift` (pure, tested by `Tests/WindowEdgesChecks.swift`) — `WindowEdges.stops` (screen edges from inside, other windows' edges from outside, only while they overlap on the other axis), `EdgeAxis.step` (hold, break after `breakDistance`, pass when faster than `passSpeed`, re-arm on the approach side), `EdgeDrag.move` (x then y).
+- `Sources/UI/PlayerViews.swift` `EdgeTargets.screens/windows(besides:)` — the screens' frames and visible frames; other on-screen layer-0 windows from `CGWindowListCopyWindowInfo` (Cocoa coordinates), skipping the window itself, its child windows and its parent. `PlayerSurfaceView.mouseDown` makes one `EdgeDrag` per drag.
+- `Sources/Core/StreamSupport.swift` `SegmentIndex` (`peak`, `average`; tested) — `DashHLSBridge.Index`; the master playlist's BANDWIDTH / AVERAGE-BANDWIDTH. `DashHLSBridge.fetchIndex` retries `fetchIndexOnce` once; dropped renditions go to `PlaybackLog`. `StreamWait` (tested): `PlayerWindowController.tryNextPlan` waits for the links' `available_at` (or, past `rereadOver`, re-reads); `DashHLSBridge.make(…) { bridge, asset, refused in }` reports a 403 on the best rendition or the audio, and `tryPlan` then calls `resolve(otherClients: true)` once (`StreamWait.otherClients`).
+- `Sources/UI/PlayerWindow.swift` `PlayerWindowController.recoverMidPlay` — `.failed` after ready: save the position, reload (`startLoad`), at most once a minute, else the failure card.
+- `Sources/Core/StreamSupport.swift` `StallWatch` (tested) + `PlayerWindowController.watchForStall/stallReason` — ticks every 2 s per item (not local files): never played for 25 s → `tryNextPlan` from the same spot (or `couldNotPlay`); stopped 20 s with new error-log events → `recoverMidPlay`. Each verdict logs AVPlayer's waiting reason, picture size, variant and last errors.
 - `YouTube.loadPublicFirst` (`playlistVideos`, `playlistJSON`) — plain read, then `loadSignedIn` only if it fails with an account connected; `PlaylistFailure.reason` (`SearchSupport.swift`, tested) words the two errors.
 - `Tests/youtube_probe.py` + `Tests/YouTubeProbeMain.swift` + `.github/workflows/youtube-probe.yml` — diagnostic: resolve → plans → bridge → AVPlayer on real links and long fixtures; index, ranges, segments in a row, playback at start/middle/end.
 
 ## 3.28 — whatever plays, everywhere
-- `Sources/NowPlaying.swift` `NowPlayingInfo.isShowable(ignoring:)` / `replaces(_:over:)` (pure, tested in `Tests/NowPlayingChecks.swift` `checkMusicSources`) — what `AppDelegate.nowPlayingChanged` and `musicBroadcast` let through.
-- `Sources/PlayingBars.swift` `PlayingBarsView` — the row's playing indicator (`playing`, `isAnimating`); `AppDelegate.nowPlayingBars`.
+- `Sources/Core/NowPlaying.swift` `NowPlayingInfo.isShowable(ignoring:)` / `replaces(_:over:)` (pure, tested in `Tests/NowPlayingChecks.swift` `checkMusicSources`) — what `AppDelegate.nowPlayingChanged` and `musicBroadcast` let through.
+- `Sources/UI/PlayingBars.swift` `PlayingBarsView` — the row's playing indicator (`playing`, `isAnimating`); `AppDelegate.nowPlayingBars`.
 - `AppDelegate.rebuildNowPlayingRow` — bars + ⤢ always; wide thumbnails keep 32×18; click → `openArtwork` (no artwork needed any more). `ArtworkActions.menuItems` — "Open in Floating Window" / "Open Full Screen" always.
-- `Sources/MenuBarTicker.swift` `handleClick(count:)` — 1 → `onClick` (toggle the panel), 2 → `onDoubleClick` → `AppDelegate.openNowPlayingWindow` (the queue's own item, else `openArtwork`).
+- `Sources/UI/MenuBarTicker.swift` `handleClick(count:)` — 1 → `onClick` (toggle the panel), 2 → `onDoubleClick` → `AppDelegate.openNowPlayingWindow` (the queue's own item, else `openArtwork`).
 
 ## 3.29 — Mirror a Window
-- `Sources/MirrorSupport.swift` (pure, tested in `Tests/MirrorChecks.swift` `checkMirror`): `LumaFrame` (+ `grid`), `MotionRegionFinder` (`add(_:at:)` → the settled crop; `biggestRegion`, `isVideoShape`, `inset`), `MirrorLayout` (`windowPixels`/`contentRegion`/`outputSize` from ScreenCaptureKit's frame info, `bufferFrame`/`contentFrame`/`viewRect`/`crop(fromView:)`, `windowFrame`), `MirrorVisibility.state/hint`, `MirrorPick` (picker exclusions, `offersLivePicture`), `MirrorRemoteState` (`toggleCommand`, `skipTarget`).
-- `Sources/WindowMirror.swift`: `MirrorSource`; `MirrorSession` protocol (what the player holds); `MirrorPicker` (macOS 14, `SCContentSharingPicker` observer: `present(only:for:picked:)`, `register`/`unregister` per stream, `source(of:fallbackApp:)`); `MirrorController` (the `SCStream`: `start`/`stop`, `stream(_:didOutputSampleBuffer:of:)` → resize via `updateConfiguration`, luma samples every 0.2 s into the finder while detecting, `MirrorPictureView.show`; `found`, `windowResized`, `findVideoAgain`, `showWholeWindow`, `editCrop`, `chooseAnotherWindow`/`switchTo`; `checkVisibility` each second with `visibility(of:)`); `MirrorPictureView` (frame layer placed by `MirrorLayout.bufferFrame`), `MirrorOverlayView` (hint, closed-window card, editor host), `MirrorCropEditor`.
+- `Sources/Core/MirrorSupport.swift` (pure, tested in `Tests/MirrorChecks.swift` `checkMirror`): `LumaFrame` (+ `grid`), `MotionRegionFinder` (`add(_:at:)` → the settled crop; `biggestRegion`, `isVideoShape`, `inset`), `MirrorLayout` (`windowPixels`/`contentRegion`/`outputSize` from ScreenCaptureKit's frame info, `bufferFrame`/`contentFrame`/`viewRect`/`crop(fromView:)`, `windowFrame`), `MirrorVisibility.state/hint`, `MirrorPick` (picker exclusions, `offersLivePicture`), `MirrorRemoteState` (`toggleCommand`, `skipTarget`).
+- `Sources/UI/WindowMirror.swift`: `MirrorSource`; `MirrorSession` protocol (what the player holds); `MirrorPicker` (macOS 14, `SCContentSharingPicker` observer: `present(only:for:picked:)`, `register`/`unregister` per stream, `source(of:fallbackApp:)`); `MirrorController` (the `SCStream`: `start`/`stop`, `stream(_:didOutputSampleBuffer:of:)` → resize via `updateConfiguration`, luma samples every 0.2 s into the finder while detecting, `MirrorPictureView.show`; `found`, `windowResized`, `findVideoAgain`, `showWholeWindow`, `editCrop`, `chooseAnotherWindow`/`switchTo`; `checkVisibility` each second with `visibility(of:)`); `MirrorPictureView` (frame layer placed by `MirrorLayout.bufferFrame`), `MirrorOverlayView` (hint, closed-window card, editor host), `MirrorCropEditor`.
 - `PlayerWindowController` "MARK: mirror": `startMirror`, `teardownMirror(reshape:)` (also from `startLoad`/`loadPlaylist`/`windowWillClose`), `fitMirror`, `mirrorRemote`/`mirrorSend`/`mirrorTogglePlay`/`mirrorCantControl`, `mirrorMenu`; `togglePlay`/`skip`/`seek(toFraction:)`/`refreshControls`/`showControls`/`handleKey`/click handlers branch on `mirror`. `PlayerControlBar.showsVolume`.
 - `WindowManager.openMirror`, `mirrorState`/`mirrorCommand`/`onMirrorsChanged`, `hasMirrors`, `videoPlayers` (systemTick uses it). `NowPlayingMonitor.Client.mirror`.
 - `AppDelegate` "MARK: Mirror a Window": `mirrorAWindow` (panel •••), `showLivePicture(_:fromMusicWindow:)` (row pip button, row menu, `ArtworkWindowController.onLivePicture`), `startMirroring(only:fromMusicWindow:)`, `mirrorState(_:)`, `mirrorCommand(_:to:)`. `ArtworkActions.menuItems(livePicture:)`, `ArtworkActions.offersLivePicture`.
 - `.github/workflows/build.yml`: a commit with `[preview]` publishes to its own pre-release `preview-X.Y` and leaves the Current build alone; `scripts/watch-update.sh --preview X.Y` installs it.
+
+## 4.0 — one playback rule table, any app's sign-in
+- `Sources/Core/Handoff.swift` `QueueRoute.pick(queueRunning:playingApp:playingVideo:)` — the first rows of the rule table
+  (docs/DIRECTION.md): `.add` (a queue runs) · `.afterVideo(i)` (one of Watch's own video windows plays and isn't queue-driven) ·
+  `.slotIn(app)` (**any** other app plays: browser tab, QuickTime, Podcasts, Music, Spotify) · `.start` (nothing plays). Adding
+  never interrupts. `Playback.ownID/addressable/handsBack/rewindsAtHandOff`: only Music/Spotify take AppleScript, carry on after
+  the list and are rewound at the hand-off; others are paused through Now Playing. `Handoff.judge(... musicApp:)`: "paused at the
+  end" is finished for every app; a non-music app's report vanishing early lets go (`.detached`). Tested in `Tests/QueueChecks.swift`.
+- `Sources/Core/Queue.swift` `MediaSource.app` / `QueueItem.appPrefix` (`app:<bundle id>`) — another app's item as the list's
+  first row; external; never in `snapshot`.
+- `Sources/Media/UpNext.swift` `UniversalQueue.slotCommand` (set by `AppDelegate.makeUpNext`: `NowPlayingRemote.send` only while
+  `electedApp` is that app), `send(_:to:completion:)`, `mirror` (`.app` items), `adopt(_:items:_:)` (the playing video window
+  becomes item 1 and plays the rest), `attach` (was the body of `playVideo`).
+- `AppDelegate.enqueue` (`AppDelegate+UpNext.swift`) — picks the route, logs it to `playback.log` ("Up Next: … → route"), flashes
+  "After this in ‹App›" / "After this video"; asks Automation only for Music/Spotify slot-ins.
+- `Sources/Core/BrowserCookies.swift` (pure, tested in `Tests/SignInChecks.swift` `checkSignIn`) — `browsers` (Safari, Chrome,
+  Brave, Edge, Firefox, Vivaldi, Opera, Chromium), `profiles(_:home:exists:list:)` ("Default" then "Profile N" holding
+  `Network/Cookies` or `Cookies`), `installed`, `available`, `argument` (`chrome:Profile 1`), `installedHere`/`availableHere`.
+  `YouTube.cookieSources/cookieArgs/signInAvailable`; Preferences ▸ YouTube Account lists every browser ("Automatic" = any with
+  a sign-in); `YouTubeSignInController` offers the installed ones and fills in the profile that has cookies.
+- `PlaybackFailure.afterSignIn(first:retry:browser:)` (`StreamSupport.swift`, tested) — YouTube's reason first, then what the
+  sign-in did. `PlayerWindowController.unsignedError`/`signInBrowser`; `couldNotPlay(... noSignIn:)` skips the retry when the
+  browser has no sign-in.
+- `AppDelegate.mayWatchClipboard` — macOS 15.4+: copied links are noticed only with Paste from Other Apps ▸ Watch = Allow.

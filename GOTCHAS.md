@@ -2,6 +2,27 @@
 
 ## Watch
 
+> **Up Next must look at every app, not just Music and Spotify** *(Watch 4.0 · 2026-12-18)*
+> Before 4.0 `QueueRoute.pick` counted only Music/Spotify as "something playing", so adding a video while a YouTube tab or
+> QuickTime played started it at once over them. Every rule about who plays now lives in `Sources/Core/Handoff.swift` (the rule
+> table); add a row there and a check in `Tests/QueueChecks.swift` rather than an `if` in a window or AppDelegate. Other apps can only
+> be paused through Now Playing (`NowPlayingRemote.send`), which reaches whichever app holds it — so check `electedApp` first.
+> Browsers often just stop at the end of a video instead of moving on: "paused at the end" counts as finished.
+
+> **A browser's YouTube sign-in isn't always in "Default"** *(Watch 4.0 · 2026-12-18)*
+> yt-dlp's `--cookies-from-browser chrome` reads `Chrome/Default`; a Mac whose only profile is "Profile 1" fails with "could not
+> find chrome cookies database". `BrowserCookies` looks for the profiles that hold a `Cookies` file; never pass a browser/profile
+> without `BrowserCookies.availableHere`, and never let the cookie error replace YouTube's own reason on the card.
+
+> **Reading the clipboard by itself can pop up a paste alert** *(Watch 4.0 · 2026-12-18)*
+> Since macOS 15.4 `NSPasteboard` may ask "Allow Watch to paste from …?" when an app reads it without a paste. `changeCount`
+> reads nothing and is always fine; read the string only when `NSPasteboard.general.accessBehavior == .alwaysAllow`
+> (`AppDelegate.mayWatchClipboard`) or the user pasted.
+
+> **Changing `scripts/watch_helpers.py` (even a comment) rebuilds FFmpeg in CI** *(Watch 4.0 · 2026-12-18)*
+> The helper cache key hashes that file, `Dependencies.json` and `SupplementalSources.json`. A comment edit costs a ~40-minute
+> rebuild; leave it alone unless the helpers really change.
+
 > **YouTube's 1080p/720p links answering 403 were yt-dlp's TV client, not the bridge** *(Watch · 2026-12-10)*
 > yt-dlp 2026.10.26 picks most formats from the `tv_samsung` client (`c=TVHTML5` in the link). Since YouTube's 2026-11-23 player its
 > EJS solver fails ("a.addOnDisposeCallback is not a function"), and those links answer HTTP 403 to everyone — even yt-dlp's own
@@ -246,7 +267,7 @@ The resizable first-run guide must update each wrapping label's `preferredMaxLay
 
 **A view where a click and a double-click do different things must wait before acting on the click.** `PlayerSurfaceView` reports a click as soon as the button comes up, and the second click of a double-click arrives later with `clickCount` 2. In the music window a click plays/pauses and a double-click opens the app, so acting at once would pause the music on the first click of every double-click. `clicked` schedules play/pause after a short delay and `multiClicked` cancels it. Space stays instant. The video player doesn't need this: its double-clicks act where a single click does nothing (sides, top) or harmlessly repeat it.
 
-**3.25: the wait is the music window's own, not the system's.** The delay was `NSEvent.doubleClickInterval` + 0.05 s (about 0.55 s by default), which felt slow. AppKit's `clickCount` always follows the system interval (0.5 s by default), so shortening only our wait would let a click 0.4 s after the first still arrive as "2" and open the app. The run is therefore re-timed by Watch: `MusicClicks.press(at:first:)` (pure, `Sources/PlayerZones.swift`, tested) counts a click into the run only if the one before came within `MusicZone.window(system:)` = `min(system interval, 0.3 s)`; the delay is that window + 0.02 s (≈ 0.32 s). A click AppKit calls a repeat but that is too late is handled as a fresh single click (it plays/pauses; it never opens the app or skips); a click AppKit calls a first click (`onClick`) always starts a run, and an earlier click still waiting plays/pauses at once rather than being swallowed by it. Timestamps: the first click's mouse-down `NSEvent.timestamp`, later ones `ProcessInfo.systemUptime` when handled (the same clock). Tests must drive a real run — `click(...)` then `multiClick(...)` back to back — since a lone `multiClick` is now (correctly) a single click.
+**3.25: the wait is the music window's own, not the system's.** The delay was `NSEvent.doubleClickInterval` + 0.05 s (about 0.55 s by default), which felt slow. AppKit's `clickCount` always follows the system interval (0.5 s by default), so shortening only our wait would let a click 0.4 s after the first still arrive as "2" and open the app. The run is therefore re-timed by Watch: `MusicClicks.press(at:first:)` (pure, `Sources/Core/PlayerZones.swift`, tested) counts a click into the run only if the one before came within `MusicZone.window(system:)` = `min(system interval, 0.3 s)`; the delay is that window + 0.02 s (≈ 0.32 s). A click AppKit calls a repeat but that is too late is handled as a fresh single click (it plays/pauses; it never opens the app or skips); a click AppKit calls a first click (`onClick`) always starts a run, and an earlier click still waiting plays/pauses at once rather than being swallowed by it. Timestamps: the first click's mouse-down `NSEvent.timestamp`, later ones `ProcessInfo.systemUptime` when handled (the same clock). Tests must drive a real run — `click(...)` then `multiClick(...)` back to back — since a lone `multiClick` is now (correctly) a single click.
 
 **3.25: hover reveal needs hysteresis and a dwell.** The controls grow the caption band by their own height and lift the text, so a reveal zone of the unrevealed band would flicker the controls off and on as the band moves under the pointer. `ArtworkLayout.revealZone(window:revealed:)` is larger once revealed (the grown band + the same reach), and the controls wait `hideDelay` before going; a short `revealDwell` stops a sweep across the bottom from flashing them. Pointer events stop while the timeline/volume is dragged, so the hide re-arms itself until `controls.isInteracting` is false. GUI checks drive `pointerMoved(at:)` directly and wait for the state (`revealControls`), never a fixed pause.
 

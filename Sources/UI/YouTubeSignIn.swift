@@ -18,7 +18,15 @@ final class YouTubeSignInController: NSObject {
     private var connectButton: NSButton!
     private var result: NSTextField!
     private var doneRow: NSView!
-    private static let browsers = [("Chrome", "com.google.Chrome", "chrome"), ("Safari", "com.apple.Safari", "safari")]
+    // 4.0: every browser yt-dlp can read whose app is installed (was Chrome and Safari only), named as BrowserCookies does.
+    private static let all = [("Chrome", "com.google.Chrome", "chrome"), ("Safari", "com.apple.Safari", "safari"),
+                              ("Brave", "com.brave.Browser", "brave"), ("Edge", "com.microsoft.edgemac", "edge"),
+                              ("Firefox", "org.mozilla.firefox", "firefox"), ("Vivaldi", "com.vivaldi.Vivaldi", "vivaldi"),
+                              ("Opera", "com.operasoftware.Opera", "opera")]
+    private static let browsers: [(String, String, String)] = {
+        let here = all.filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.1) != nil }
+        return here.isEmpty ? Array(all.prefix(2)) : here
+    }()
 
     override init() {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 530, height: 640), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
@@ -28,8 +36,7 @@ final class YouTubeSignInController: NSObject {
         build()
     }
     func show() {
-        let current = Prefs.cookieSource == "safari" ? 1 : 0
-        browserPicker.selectedSegment = isInstalled(current) ? current : (isInstalled(1 - current) ? 1 - current : current)
+        browserPicker.selectedSegment = Self.browsers.firstIndex { $0.2 == Prefs.cookieSource } ?? 0
         profileField.stringValue = Prefs.browserProfile; accountField.stringValue = Prefs.youtubeAccount
         result.stringValue = ""; doneRow.isHidden = true
         browserChanged()
@@ -75,7 +82,7 @@ final class YouTubeSignInController: NSObject {
         stack.addArrangedSubview(browserPicker)
         profileField = NSTextField(string: Prefs.browserProfile); profileField.placeholderString = "Default"
         profileField.widthAnchor.constraint(equalToConstant: 160).isActive = true
-        let pl = NSTextField(labelWithString: "Chrome profile:")
+        let pl = NSTextField(labelWithString: "Browser profile:")
         let profileLine = NSStackView(views: [pl, profileField]); profileLine.spacing = 8; profileLine.alignment = .firstBaseline
         profileRow = column([profileLine, text("Most people can leave this as “Default”. Using several Chrome profiles? In that profile open chrome://version and copy the last part of “Profile Path” (for example Profile 2).", size: 11, color: .secondaryLabelColor)])
         stack.addArrangedSubview(profileRow)
@@ -114,8 +121,15 @@ final class YouTubeSignInController: NSObject {
     }
 
     @objc private func browserChanged() {
-        let chrome = browser.key == "chrome"
-        profileRow.isHidden = !chrome; chromeHelp.isHidden = !chrome; safariHelp.isHidden = chrome
+        let chromium = BrowserCookies.browser(browser.key)?.chromium ?? false
+        profileRow.isHidden = !chromium; chromeHelp.isHidden = !chromium; safariHelp.isHidden = browser.key != "safari"
+        // The profile that actually has a sign-in: keep the typed one if it's there, else the first one found.
+        if chromium, let b = BrowserCookies.browser(browser.key) {
+            let found = BrowserCookies.profiles(b, home: NSHomeDirectory(), exists: { FileManager.default.fileExists(atPath: $0) },
+                                                list: { (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? [] })
+            let typed = profileField.stringValue.isEmpty ? "Default" : profileField.stringValue
+            if !found.isEmpty, !found.contains(typed) { profileField.stringValue = found[0] }
+        }
         openButton.title = "Open YouTube Sign-In in \(browser.name)"
     }
     // Opens Google's YouTube sign-in in the chosen browser (only if installed — never names a missing app).

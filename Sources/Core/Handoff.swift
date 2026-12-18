@@ -17,12 +17,20 @@ enum Handoff {
 
     // `song`: the song Watch follows in `app`, as last reported. `report`: the app's new state (nil: it stopped or went
     // quiet). `fallback`: how far into the song Watch reckons it is when the app gave no position.
+    // 4.0: `musicApp` is false for every other app (a browser tab, QuickTime, Podcasts…). Those often just stop at the end of
+    // their video instead of moving on, so "paused at the end" counts as finished for every app; and when such an app's report
+    // goes away early (the tab closed, the page changed) Watch lets go rather than waiting for it forever.
     static func judge(song: NowPlayingInfo, report: NowPlayingInfo?, app: String, now: Date, fallback: Double?,
-                      frontmost: Bool, running: Bool) -> Event {
+                      frontmost: Bool, running: Bool, musicApp: Bool = true) -> Event {
         let position = song.position(at: now) ?? fallback
         let nearEnd = song.duration.map { (position ?? 0) >= $0 - endMargin } ?? false
-        guard let report = report else { return nearEnd ? .finished : (running ? .none : .detached) }
-        guard report.appBundleID == app, report.itemKey != song.itemKey else { return .none }
+        guard let report = report else { return nearEnd ? .finished : (running && musicApp ? .none : .detached) }
+        guard report.appBundleID == app else { return .none }
+        if report.itemKey == song.itemKey {
+            if !report.isPlaying, let d = report.duration ?? song.duration, d > endMargin,
+               let p = report.position(at: now) ?? position, p >= d - endMargin { return .finished }
+            return .none
+        }
         if nearEnd { return .finished }
         return frontmost ? .detached : .skipped
     }
@@ -34,16 +42,34 @@ enum Handoff {
     }
 }
 
-// Where Play Next / Play Later go.
+// Where Play Next / Play Later go — the first rows of Watch's playback rule table (docs/DIRECTION.md). 4.0: adding never
+// interrupts. Before 4.0 only Music and Spotify counted as "something playing", so with a browser or QuickTime playing an
+// addition started at once over it (Jacob's report, 2026-12-18).
 enum QueueRoute: Equatable {
     case add                 // into the queue that's running
-    case slotIn(String)      // Music/Spotify is playing: after its song, then back to it
-    case start               // a new queue, starting now
-    static func pick(queueRunning: Bool, playingApp: String?) -> QueueRoute {
+    case slotIn(String)      // another app is playing: after its item; Music/Spotify then carry on when the list ends
+    case afterVideo(Int)     // one of Watch's own video windows is playing (its index): after its video, in that window
+    case start               // nothing is playing: a new queue, starting now
+    static func pick(queueRunning: Bool, playingApp: String?, playingVideo: Int? = nil) -> QueueRoute {
         if queueRunning { return .add }
-        if let app = playingApp, AppVolume.supported.contains(app) { return .slotIn(app) }
+        if let w = playingVideo { return .afterVideo(w) }
+        if let app = playingApp, !app.isEmpty, app != Playback.ownID { return .slotIn(app) }
         return .start
     }
+}
+
+// The rest of the rule table: how Watch may act on another app, and what a hand-off does to it.
+enum Playback {
+    static let ownID = "com.jacob.watch"
+    // Music and Spotify take commands addressed to them (AppleScript, by bundle id); every other app only through macOS's
+    // Now Playing, which reaches whichever app holds it, so Watch sends those only while that app is the one playing.
+    static func addressable(_ app: String) -> Bool { AppVolume.supported.contains(app) }
+    // When Up Next runs out after slotting in: Music and Spotify carry on with their own next song; a browser or video
+    // app stays paused (its "next" is whatever the page autoplays, which nobody asked for).
+    static func handsBack(_ app: String) -> Bool { AppVolume.supported.contains(app) }
+    // At the hand-off the app has already moved on to its own next item: Music and Spotify are rewound to its start so it's
+    // ready for the hand-back; other apps are only paused.
+    static func rewindsAtHandOff(_ app: String) -> Bool { AppVolume.supported.contains(app) }
 }
 
 // Watch's own playback in macOS's Now Playing (3.24: Control Center, media keys, AirPods): which of Watch's players owns it.

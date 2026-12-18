@@ -8,6 +8,11 @@ extension AppDelegate {
     func makeUpNext() -> UniversalQueue {
         let q = UniversalQueue()
         q.control = musicControl
+        // Any other app (a browser tab, QuickTime…) only through macOS's Now Playing, and only while it's the app playing.
+        q.slotCommand = { [weak self] request, app in
+            guard let self = self, self.electedApp == app else { return false }
+            return self.nowPlayingRemote.send(request) != nil
+        }
         q.onChange = { [weak self] in self?.queueDrawer?.reload(); self?.refreshControllable(); self?.ensureSystemTick(); self?.refreshTicker() }
         q.show = { [weak self] info in self?.showQueueItem(info) }
         q.showList = { [weak self] in self?.showQueue() }
@@ -121,27 +126,36 @@ extension AppDelegate {
         }
         return items
     }
-    // Play Next / Play Later from anywhere (row menus, the + buttons, ⌥Return, drops, the URL scheme). While Music or
-    // Spotify plays (and no queue runs) the items wait for its song to end, then it carries on afterwards; macOS is asked
-    // once — this is the user's own action — for Watch to pause it at that moment.
+    // Play Next / Play Later from anywhere (row menus, the + buttons, ⌥Return, drops, the URL scheme). 4.0: adding never
+    // interrupts (QueueRoute, the rule table). While another app plays — Music, Spotify, a browser tab, QuickTime — the items
+    // wait for its item to end; while one of Watch's own videos plays they follow it in that window; only when nothing plays
+    // do they start now. For Music/Spotify macOS is asked once — this is the user's own action — for Watch to pause it then.
     func enqueue(_ items: [QueueItem], _ placement: PlayQueue.Placement) {
         guard !items.isEmpty else { return }
         let playingApp = nowPlayingInfo.flatMap { $0.isPlaying ? $0.appBundleID : nil }
-        let route = QueueRoute.pick(queueRunning: upNext.isRunning, playingApp: playingApp)
+        let videos = windowManager.videoPlayers
+        let playingVideo = videos.lastIndex { $0.isPlaying && $0.onEnded == nil }   // the newest one playing
+        let route = QueueRoute.pick(queueRunning: upNext.isRunning, playingApp: playingApp, playingVideo: playingVideo)
         let what = items.count == 1 ? "“\(items[0].title ?? QueueRowView.fallbackTitle(items[0]))”" : "\(items.count) items"
+        PlaybackLog.shared.append("Up Next: \(items.count) item(s), \(placement == .next ? "next" : "later") → \(route)")
         let go: (QueueRoute) -> Void = { [weak self] r in
             guard let self = self else { return }
-            self.upNext.add(items, placement, route: r, current: self.nowPlayingInfo)
+            if case .afterVideo(let i) = r, videos.indices.contains(i) {
+                self.upNext.adopt(videos[i], items: items, placement)
+            } else {
+                self.upNext.add(items, placement, route: r, current: self.nowPlayingInfo)
+            }
             self.fillDetails(items)
             self.showQueue()
             switch r {
-            case .slotIn(let app): self.flash("After this song in \(ArtworkActions.appName(app)): \(what)")
+            case .slotIn(let app): self.flash("After this in \(ArtworkActions.appName(app)): \(what)")
+            case .afterVideo:      self.flash("After this video: \(what)")
             case .add:             self.flash(placement == .next ? "Playing next: \(what)" : "Added to Up Next: \(what)")
             case .start:           self.flash("Playing \(what)")
             }
         }
         if items.contains(where: { $0.source == .spotify }) { musicControl.requestAccess(SpotifyLink.bundleID) { _ in } }
-        guard case .slotIn(let app) = route else { go(route); return }
+        guard case .slotIn(let app) = route, Playback.addressable(app) else { go(route); return }
         musicControl.requestAccess(app) { [weak self] access in
             if access == .granted { go(route); return }
             go(.start)

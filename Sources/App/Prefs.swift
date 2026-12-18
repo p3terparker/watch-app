@@ -43,7 +43,7 @@ enum Prefs {
     // "Signed in" = Watch may read the browser's YouTube session. Sign Out just turns this off (the browser stays
     // signed in).
     static var youtubeConnected: Bool { get { d.object(forKey: "youtubeConnected") as? Bool ?? false } set { d.set(newValue, forKey: "youtubeConnected") } }
-    static var cookieBrowserName: String { cookieSource == "safari" ? "Safari" : (cookieSource == "chrome" ? "Chrome" : "Safari or Chrome") }
+    static var cookieBrowserName: String { BrowserCookies.browser(cookieSource)?.name ?? "your browser" }
     static var browserProfile: String { get { d.string(forKey: "browserProfile") ?? "Default" } set { d.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "browserProfile") } }
 }
 

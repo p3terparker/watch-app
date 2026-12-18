@@ -938,6 +938,43 @@ if let video = ProcessInfo.processInfo.environment["WATCH_FIXTURE_VIDEO"] {
           && up.engine == .external("com.spotify.client"), "a Spotify link plays in Spotify, by its URI")
     musicWindow.close(); pump(0.3)
     check(up.queue == nil && panel.queueDrawer?.isShown != true, "closing the music window ends the queue and its list")
+    // 4.0 (Jacob's report, 2026-12-18): a YouTube tab in Chrome plays and a video goes into Up Next. Nothing interrupts: the tab
+    // plays on and no window opens; when the tab moves on at the end of its video, Watch pauses the browser (through Now
+    // Playing) and plays the video. When the list runs out the browser stays paused.
+    var slotSent: [(NowPlayingRequest, String)] = []
+    up.slotCommand = { request, app in slotSent.append((request, app)); return true }
+    var tab = nowPlayingFixture("Battlecry", wide)
+    tab.bundleID = "com.google.Chrome"; tab.mediaType = "video"; tab.artist = "Fixture Channel"
+    tab.duration = 201; tab.elapsed = 199; tab.elapsedAt = Date(); tab.rate = 1
+    panel.nowPlayingChanged(tab); pump(0.2)
+    let playersBefore = panel.windowManager.players.count
+    panel.enqueue([QueueItem(url: video, title: "Fixture Video")], .later); pump(0.5)
+    check(up.engine == .external("com.google.Chrome") && up.queue?.current?.source == .app && up.queue?.handBack == nil,
+          "a browser tab playing: Up Next waits for it (\(up.engine))")
+    check(panel.windowManager.players.count == playersBefore && slotSent.isEmpty, "nothing opens and nothing is sent to the browser yet")
+    var autoplayed = nowPlayingFixture("Autoplayed Next", wide)
+    autoplayed.bundleID = "com.google.Chrome"; autoplayed.mediaType = "video"
+    autoplayed.duration = 289; autoplayed.elapsed = 0; autoplayed.elapsedAt = Date(); autoplayed.rate = 1
+    panel.nowPlayingChanged(autoplayed); pump(0.5)
+    check(slotSent.map { $0.0 } == [.command(.pause)] && slotSent.first?.1 == "com.google.Chrome",
+          "at the end of the tab's video Watch pauses the browser's autoplay: \(slotSent)")
+    let fromQueue = panel.windowManager.players.last
+    check(up.engine == .video && panel.windowManager.players.count == playersBefore + 1 && fromQueue?.onEnded != nil,
+          "then the queued video plays in Watch")
+    up.advance(); pump(0.4)
+    check(up.queue == nil && slotSent.count == 1, "when the list runs out the browser stays paused (nothing more is sent)")
+    panel.artworkWindow?.close(); pump(0.3)
+    // 4.0: one of Watch's own videos plays and something goes into Up Next: it follows that video, in the same window.
+    panel.nowPlayingChanged(nil); pump(0.1)
+    let own = panel.windowManager.open(video, anchor: nil)
+    check(waitFor(10) { own.isPlaying }, "a video plays in Watch")
+    let ownCount = panel.windowManager.players.count
+    panel.enqueue([QueueItem(url: tone, title: "Fixture Tone")], .next); pump(0.5)
+    check(up.queue?.items.count == 2 && up.engine == .video && own.onEnded != nil && panel.windowManager.players.count == ownCount,
+          "the list follows the playing video in its own window, no second window")
+    check(own.isPlaying && up.queue?.sections().playingNext.map(\.title) == ["Fixture Tone"], "the video keeps playing; the addition is next")
+    panel.artworkWindow?.close(); pump(0.3)
+    own.window.close(); pump(0.3)
 } else {
     print("SKIP queue playback checks: no fixture media")
 }

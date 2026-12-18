@@ -306,7 +306,7 @@ extension AppDelegate {
         }
     }
     private static func signInHelp(_ what: String, _ err: String) -> String {
-        let browser = Prefs.cookieSource == "safari" ? "Safari" : (Prefs.cookieSource == "chrome" ? "Chrome" : "Safari or Chrome")
+        let browser = Prefs.cookieBrowserName
         return "Couldn't read your YouTube \(what). Make sure you're signed in to YouTube in \(browser) — see Preferences ▸ YouTube Account.\n\n\(err)"
     }
     func presentPanel() { if !(dropdown.isVisible && dropdown.isOnActiveSpace) { togglePanel() } }

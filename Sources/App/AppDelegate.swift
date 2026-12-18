@@ -300,6 +300,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDele
     }
 
     // MARK: B5 clipboard watcher (continuous, lightweight — just an int compare per tick)
+    // 4.0: since macOS 15.4 an app that reads the clipboard by itself can make macOS ask "Allow Watch to paste from …?" —
+    // a pop-up nobody asked for. Watch notices copied links on its own only where that's allowed without asking (System
+    // Settings ▸ Privacy & Security ▸ Paste from Other Apps ▸ Watch: Allow). Seeing that the clipboard changed reads
+    // nothing; pasting into the field and the hotkey are your own actions and still work.
+    static var mayWatchClipboard: Bool {
+        if #available(macOS 15.4, *) { return NSPasteboard.general.accessBehavior == .alwaysAllow }
+        return true
+    }
     func startClipboardWatch() {
         clipboardTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in self?.checkClipboard() }
     }
@@ -307,6 +315,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDele
         let pb = NSPasteboard.general
         guard pb.changeCount != lastClipboardChangeCount else { return }
         lastClipboardChangeCount = pb.changeCount
+        guard Self.mayWatchClipboard else { return }
         guard let s = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), looksLikeURL(s) else { return }
         // Only video links. YouTube videos/playlists and media files go in right away; other video sites once
         // yt-dlp finds a single video there; anything else (docs, repos, articles) is never recorded or fetched.

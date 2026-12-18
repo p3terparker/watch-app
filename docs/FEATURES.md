@@ -1,4 +1,4 @@
-# Watch 3.29
+# Watch 4.0
 
 Plays almost any video and downloads it. Hotkey **⌥⌘Y**.
 
@@ -28,6 +28,7 @@ Click the menu-bar icon (or press the hotkey) and a small panel drops down under
 **Recent Links** are the video links you copy or play, newest first, up to 100, all in the same scrolling panel. Each row has a small thumbnail, the title, and site · duration · age. A video you stopped partway shows where you left off (12:34 / 45:10) and a red resume bar. Live streams say LIVE.
 
 - Each video appears once, whatever link shape it came from (youtu.be, watch?v=, a `t=` link). Copying it again moves it to the top.
+- On macOS 15.4 and later, Watch only notices links you copy when System Settings ▸ Privacy & Security ▸ Paste from Other Apps has Watch set to **Allow**, so macOS never pops up a paste alert for it (4.0). Links you paste or play are always kept.
 - Only video links are kept: YouTube videos and playlists, direct media files, and links from other sites once yt-dlp finds a single video there. Anything else you copy (docs, repos, articles) is ignored and never fetched.
 - **↗** opens the video's page in your browser, at your resume point for YouTube. **⬇** downloads.
 - Right-click: Play · Download ▸ · Copy Link · Open in Browser · Add to Favourites · Mark as Watched / Unwatched · Play Next · Play Later · Remove from Recent Links.
@@ -41,7 +42,7 @@ Click the menu-bar icon (or press the hotkey) and a small panel drops down under
 
 ## YouTube sign-in (optional)
 
-Search and most public videos work without it. Sign-in is under **Preferences ▸ YouTube Account**: a status line plus **Sign In… / Sign Out / Check**. Sign In… walks you through it (pick a browser, sign in there, allow access, Connect). You can also set the browser (Auto / Safari / Chrome), an account email and the Chrome profile. It unlocks **History** and **Playlists**, and videos that ask you to sign in. Sign Out only disconnects Watch.
+Search and most public videos work without it. Sign-in is under **Preferences ▸ YouTube Account**: a status line plus **Sign In… / Sign Out / Check**. Sign In… walks you through it (pick a browser, sign in there, allow access, Connect). You can also set the browser (Automatic, or any of Safari, Chrome, Brave, Edge, Firefox, Vivaldi, Opera, Chromium; browsers with no sign-in on this Mac say so), an account email and the browser profile (Watch fills in the one that holds your sign-in). If a video still won't play, the message gives YouTube's own reason first and then what the sign-in did. It unlocks **History** and **Playlists**, and videos that ask you to sign in. Sign Out only disconnects Watch.
 
 ## Playing videos
 
@@ -115,7 +116,7 @@ Under it are **Autoplay** (on by default), **Repeat All**, **Repeat One** and **
 
 - Add with **Play Next** / **Play Later** from any row's right-click menu, or its **+** button (⌥-click = Play Next); **⌥Return** in the field; several files or links dropped on the menu-bar icon (or one with ⌥); drops on the list itself; or `glasskit-watch://queue?url=…`.
 - It mixes YouTube and other sites (they open in a video window beside the music window when their turn comes), audio files and direct audio links (played by Watch in the music window, with their own tags and artwork), podcast episodes, and Spotify songs and episodes (played by the Spotify app; Spotify albums and playlists just open in Spotify).
-- If Music or Spotify is playing when you add something, Watch waits for the current song to end, pauses that app, plays your items, and when the list runs out the app carries on with its own queue. (Apple doesn't let other apps see Music's queue.) macOS asks once for Watch to control that app.
+- **Adding never interrupts** (4.0). If another app is playing when you add something (Music, Spotify, a YouTube tab in Safari or Chrome, QuickTime, Podcasts…), Watch waits for its song or video to end, pauses it, then plays your items. When the list runs out, Music and Spotify carry on with their own queue (Apple doesn't let other apps see Music's queue); a browser or video app stays paused. macOS asks once for Watch to control Music or Spotify; other apps are paused through macOS's Now Playing, which needs no permission. If one of Watch's own videos is playing, what you add plays after it in the same window. Only when nothing is playing does it start right away.
 - Drag rows to reorder, ⌫ removes, double-click or Return plays a row, **Clear** removes what you added. If you pick something else in Music or Spotify yourself, Watch lets go and the list shows **Resume**.
 - The queue is kept when you close the music window or quit: the list offers **Up Next from before ▸ Resume**.
 
@@ -158,6 +159,7 @@ yt-dlp (with Python and EJS), FFmpeg, ffprobe and Deno are bundled, so there's n
 
 ## Changelog
 
+- **4.0.** Up Next never interrupts what's playing in any app: it waits for a browser tab, QuickTime or anything else to finish, the same way it waited for Music and Spotify; adding while a Watch video plays queues it in that window. YouTube sign-in works with any browser yt-dlp can read (Safari, Chrome, Brave, Edge, Firefox, Vivaldi, Opera) and finds the profile that holds the sign-in; when it can't help, the error keeps YouTube's own reason. Watch notices copied links only where macOS allows it without asking. Behind the scenes the code is reorganised into clear parts, with every "who plays" decision in one tested rule table.
 - **3.29.** Mirror a Window: any app's window (a browser tab, VLC, QuickTime…) live in a Watch window, picked in macOS's own window picker and cropped to the video by itself. Clicks play, pause and skip the original. Start it from the panel's ••• menu or from what Now Playing shows.
 - **3.28.** The Now Playing row, the menu-bar line and the floating window show whatever is playing, including YouTube and other videos in Safari, Chrome and other browsers, with a small moving "playing" mark on the row. Anything there opens in the floating window, and double-clicking the menu-bar line opens it too.
 - **3.27.** Dragged windows stop at the edges of the screen and of other windows, like the Mac's own; a deliberate push or a quick throw goes past. Sturdier YouTube playback: a video that stops partway reloads and resumes, a file YouTube briefly refuses is asked for again, and each quality's real peak bit rate is declared to the player. A video stuck on a black picture moves on to another stream from the same spot after 25 s (or says why), and the player's own errors go to playback.log. Playlists and Mixes load without your browser's cookies — a missing Chrome profile no longer breaks them.
