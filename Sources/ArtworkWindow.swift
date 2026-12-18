@@ -19,6 +19,12 @@ enum ArtworkActions {
         if let icon = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.icon { return icon }
         return NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID).map { NSWorkspace.shared.icon(forFile: $0.path) }
     }
+    // 3.29: whether "Show Live Picture" (mirroring the app's window) makes sense: a macOS that has Apple's window picker, and an
+    // app that shows a picture — not Music, Spotify or Podcasts, and not Watch itself.
+    static func offersLivePicture(_ info: NowPlayingInfo) -> Bool {
+        guard #available(macOS 14.0, *) else { return false }
+        return MirrorPick.offersLivePicture(app: info.appBundleID, own: [UniversalQueue.ownID, "com.jacob.watch"])
+    }
     // Brings the app forward the way the Dock would — no Apple Events, so no Automation prompt — launching it again if it
     // has quit since (the music window's double-click).
     static func showApp(_ info: NowPlayingInfo) {
@@ -65,13 +71,17 @@ enum ArtworkActions {
             } else { NSWorkspace.shared.open(url) }
         } catch { NSAlert(error: error).runModal() }
     }
-    // Open in Floating Window · Open Full Screen (the row only) · Copy · Save… · Open in Preview — then Search YouTube · Show ‹App›.
-    static func menuItems(_ info: NowPlayingInfo, open: (() -> Void)?, fullScreen: (() -> Void)?, search: @escaping (String) -> Void) -> [NSMenuItem] {
+    // Open in Floating Window · Open Full Screen (the row only) · Show Live Picture… · Copy · Save… · Open in Preview — then
+    // Search YouTube · Show ‹App›.
+    static func menuItems(_ info: NowPlayingInfo, open: (() -> Void)?, fullScreen: (() -> Void)?, livePicture: (() -> Void)? = nil,
+                          search: @escaping (String) -> Void) -> [NSMenuItem] {
         var items: [NSMenuItem] = []
         // 3.28: anything playing opens in the floating window, with or without a picture.
         if let open = open { items.append(ClosureMenuItem("Open in Floating Window", handler: open)) }
         if let fullScreen = fullScreen { items.append(ClosureMenuItem("Open Full Screen", handler: fullScreen)) }
-        if open != nil || fullScreen != nil, info.artwork == nil { items.append(.separator()) }
+        // 3.29: the app's window itself, live (Mirror a Window) — for apps that show a picture, on macOS 14+.
+        if let live = livePicture, offersLivePicture(info) { items.append(ClosureMenuItem("Show Live Picture…", handler: live)) }
+        if open != nil || fullScreen != nil || livePicture != nil, info.artwork == nil { items.append(.separator()) }
         if info.artwork != nil {
             items.append(ClosureMenuItem("Copy Artwork") { ArtworkActions.copy(info) })
             items.append(ClosureMenuItem("Save Artwork…") { ArtworkActions.save(info) })
@@ -119,6 +129,7 @@ final class ArtworkWindowController: NSObject, NSWindowDelegate {
     let window: NSWindow
     var onClose: (() -> Void)?
     var onSearch: ((String) -> Void)?
+    var onLivePicture: ((NowPlayingInfo) -> Void)?      // 3.29: Show Live Picture… — the app's window, live, in a player window
     var onCommand: ((NowPlayingRequest) -> Void)?
     var musicApp = MusicAppControl()                   // the app's volume and artwork (AppleScript); replaceable in tests
     let surface = PlayerSurfaceView()                  // the player's own click surface: same zones, drag, keys
@@ -838,7 +849,8 @@ final class ArtworkWindowController: NSObject, NSWindowDelegate {
         m.addItem(backgroundItem)
         if let info = info {
             m.addItem(.separator())
-            ArtworkActions.menuItems(info, open: nil, fullScreen: nil, search: { [weak self] q in self?.onSearch?(q) }).forEach(m.addItem)
+            let live: (() -> Void)? = onLivePicture.map { show in { show(info) } }
+            ArtworkActions.menuItems(info, open: nil, fullScreen: nil, livePicture: live, search: { [weak self] q in self?.onSearch?(q) }).forEach(m.addItem)
         }
         return m
     }

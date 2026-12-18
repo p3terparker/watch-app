@@ -397,7 +397,8 @@ final class CoalescingSender<Value> {
 // Runs the adapter while someone wants it — the panel while it's visible, the artwork window while it's open — and
 // reports what's playing on the main thread, only when it changes. Call from the main thread.
 final class NowPlayingMonitor {
-    enum Client: Hashable { case panel, viewer, ticker }   // the panel, the music window, the menu-bar ticker (3.26: always on while its preference is)
+    enum Client: Hashable { case panel, viewer, ticker, mirror }   // the panel, the music window, the menu-bar ticker (3.26: always on while its
+                                                                   // preference is), mirror windows (3.29: their clicks go through Now Playing)
     static let backoff: [TimeInterval] = [2, 10, 60]   // restarts after an unexpected exit; then it gives up
     static let quickExit: TimeInterval = 15             // an adapter that dies sooner counts as failing
     static let clearDelay: TimeInterval = 0.6           // "nothing playing" must hold this long (start-up, track changes)

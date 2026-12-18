@@ -1269,6 +1269,9 @@ final class PlayerWindowController: NSObject, NSWindowDelegate, WKNavigationDele
     var onClosed: (() -> Void)?
     var onShowList: (() -> Void)?                    // ⌥⌘U: the universal queue's list (under the music window) instead of ours
     private(set) var upNextList: QueueDrawer?        // this window's own Up Next, dropped down under it (3.23)
+    // 3.29: this window mirrors another app's window live (WindowMirror.swift) instead of playing something itself.
+    private var mirror: MirrorSession?
+    private var mirrorTimer: Timer?                  // keeps the playback bar in step with the app's Now Playing report
 
     init(manager: WindowManager) {
         self.manager = manager
@@ -1325,6 +1328,11 @@ final class PlayerWindowController: NSObject, NSWindowDelegate, WKNavigationDele
         }
         surface.onClick = { [weak self] down, up in
             guard let self = self else { return }
+            if self.mirror != nil {
+                let at = self.surface.convert(down.locationInWindow, from: nil)
+                if PlayerZone.at(at, in: self.surface.bounds.size) == .playPause { self.togglePlay(); self.showControls() }
+                return
+            }
             if let wv = self.webView { self.window.makeFirstResponder(wv); wv.mouseDown(with: down); wv.mouseUp(with: up); return }
             let at = self.surface.convert(down.locationInWindow, from: nil)
             if self.player != nil, PlayerZone.at(at, in: self.surface.bounds.size) == .playPause { self.togglePlay(); self.showControls() }
@@ -1397,6 +1405,7 @@ final class PlayerWindowController: NSObject, NSWindowDelegate, WKNavigationDele
     // playlist URL straight to resolveStream made yt-dlp resolve every entry before anything played.)
     private func loadPlaylist(_ url: String) {
         loadToken += 1
+        teardownMirror()
         sourceURL = url; isLocalFile = false; mediaTitle = nil; isLive = false
         if !window.isVisible { window.makeKeyAndOrderFront(nil) }
         showLoading("Loading playlist…")
@@ -1428,6 +1437,7 @@ final class PlayerWindowController: NSObject, NSWindowDelegate, WKNavigationDele
         guard fileURL != nil || looksLikeURL(input) else { NSSound.beep(); return }
         loadToken += 1
         let token = loadToken
+        teardownMirror()                              // a link dropped on a mirror plays here instead
         defer { upNextList?.reload() }                // the list's Now Playing moves with it
         pendingPlans = []; youtubeID = nil; youtubeStart = 0; listID = nil; lastPlaybackError = nil; askedOtherClients = false
         resolveTask?.cancel(); resolveTask = nil
@@ -1796,6 +1806,15 @@ final class PlayerWindowController: NSObject, NSWindowDelegate, WKNavigationDele
 
     // MARK: playback controls — tiny bar at the bottom, shown on hover, auto-hidden while playing
     private func refreshControls() {
+        if mirror != nil {
+            let state = mirrorRemote()
+            if let d = state.duration, d > 0 {
+                controls.update(playing: state.playing, muted: false, volume: 1, current: state.position ?? 0, duration: d)
+            } else {
+                controls.update(playing: state.playing, muted: false, volume: 1, current: 0, duration: nil)
+            }
+            return
+        }
         guard let p = player, let item = p.currentItem else { return }
         let dur = item.duration
         let live = isLive || !(dur.isNumeric && dur.seconds > 0)
@@ -1803,6 +1822,7 @@ final class PlayerWindowController: NSObject, NSWindowDelegate, WKNavigationDele
                         current: p.currentTime().seconds, duration: live ? nil : dur.seconds)
     }
     private func togglePlay() {
+        if mirror != nil { mirrorTogglePlay(); return }
         guard let p = player else { return }
         if p.timeControlStatus != .paused { p.pause(); savePosition() }
         else {
@@ -1812,6 +1832,12 @@ final class PlayerWindowController: NSObject, NSWindowDelegate, WKNavigationDele
         refreshControls()
     }
     private func seek(toFraction f: Double) {
+        if mirror != nil {
+            let state = mirrorRemote()
+            if let d = state.duration, d > 0, state.controllable { mirrorSend(.seek(f * d)) }
+            scheduleControlsHide()
+            return
+        }
         guard let p = player, let d = p.currentItem?.duration, d.isNumeric, d.seconds > 0 else { return }
         skipTarget = nil
         p.seek(to: CMTime(seconds: f * d.seconds, preferredTimescale: 600))
@@ -1823,6 +1849,10 @@ final class PlayerWindowController: NSObject, NSWindowDelegate, WKNavigationDele
     private var skipTarget: Double?
     private static let skipTolerance = CMTime(seconds: 0.5, preferredTimescale: 600)
     private func skip(_ seconds: Double) {
+        if mirror != nil {
+            if let t = mirrorRemote().skipTarget(seconds) { mirrorSend(.seek(t)) } else { mirrorCantControl() }
+            return
+        }
         guard let p = player else { return }
         var t = max(0, (skipTarget ?? p.currentTime().seconds) + seconds)
         if let d = p.currentItem?.duration, d.isNumeric, d.seconds > 0 { t = min(t, d.seconds) }
@@ -1835,7 +1865,7 @@ final class PlayerWindowController: NSObject, NSWindowDelegate, WKNavigationDele
     // click, the top third and bottom middle resize on the double-click, the centre ignores it (its first click
     // already played/paused). Web fallback: the page has its own controls, so a double-click anywhere resizes.
     private func multiClick(at point: NSPoint, clicks: Int) {
-        guard player != nil else { if clicks == 2 { toggleSavedSize() }; return }
+        guard player != nil || mirror != nil else { if clicks == 2 { toggleSavedSize() }; return }
         switch PlayerZone.at(point, in: surface.bounds.size) {
         case .skipBack:    skip(-10); showControls()
         case .skipForward: skip(10); showControls()
@@ -1844,6 +1874,16 @@ final class PlayerWindowController: NSObject, NSWindowDelegate, WKNavigationDele
         }
     }
     private func handleKey(_ e: NSEvent) -> Bool {
+        if mirror != nil {                           // space and ←/→ act on the mirrored app (through Now Playing)
+            guard !e.modifierFlags.contains(.command) else { return false }
+            switch e.keyCode {
+            case 49:  togglePlay(); showControls()
+            case 123: skip(-5); showControls()
+            case 124: skip(5); showControls()
+            default:  return false
+            }
+            return true
+        }
         if e.modifierFlags.contains(.command) {      // ⌘←/⌘→ step through Up Next (same as the menu); ⌥⌘U its list
             switch e.keyCode {
             case 123: previousItem()
@@ -1874,7 +1914,12 @@ final class PlayerWindowController: NSObject, NSWindowDelegate, WKNavigationDele
         refreshControls()
     }
     private func showControls() {
-        guard player != nil, loadingView.isHidden else { return }
+        if mirror != nil {                           // the bar only for an app that answers and reports a position
+            let state = mirrorRemote()
+            guard state.controllable, state.duration != nil, mirror?.isEditingCrop == false else { return }
+        } else {
+            guard player != nil, loadingView.isHidden else { return }
+        }
         refreshControls()
         if controls.alphaValue < 1 {
             NSAnimationContext.runAnimationGroup { $0.duration = 0.15; controls.animator().alphaValue = 1 }
@@ -1891,7 +1936,8 @@ final class PlayerWindowController: NSObject, NSWindowDelegate, WKNavigationDele
     private func autoHideControls() {
         guard let cv = window.contentView else { return }
         let m = cv.convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        if controls.isScrubbing || (cv.bounds.contains(m) && (player?.timeControlStatus == .paused || controls.frame.contains(m))) {
+        let paused = mirror != nil ? !mirrorRemote().playing : player?.timeControlStatus == .paused
+        if controls.isScrubbing || (cv.bounds.contains(m) && (paused || controls.frame.contains(m))) {
             scheduleControlsHide(); return
         }
         hideControls()
@@ -2108,6 +2154,125 @@ final class PlayerWindowController: NSObject, NSWindowDelegate, WKNavigationDele
         upNextList?.reload()
     }
 
+    // MARK: mirror (3.29) — another app's window, live (WindowMirror.swift). The window keeps everything a player has (move,
+    // resize, edges, Pin, Tile Windows, the click zones); clicks, keys and the playback bar act on the mirrored app through macOS's
+    // Now Playing — only while that app is the one playing, else a chip says so and offers to bring it forward. Dropping a link on
+    // the mirror plays that link here instead (startLoad tears the mirror down).
+    var isMirror: Bool { mirror != nil }
+    var mirroredApp: String? { mirror?.source.bundleID }
+    func startMirror(_ session: MirrorSession) {
+        loadToken += 1; queueToken += 1
+        resolveTask?.cancel(); resolveTask = nil
+        teardownAVPlayer(); teardownWebView(); teardownMirror()
+        hideLoading(); failureView.isHidden = true; hideResumeChip()
+        upNextList?.hide()
+        queue = nil; queueTried = true; pendingPlans = []; youtubeID = nil; listID = nil; playlistID = nil
+        sourceURL = ""; isLocalFile = false; isLive = false; info = nil
+        mirror = session
+        mirrorTitleChanged()
+        guard let cv = window.contentView else { return }
+        session.picture.frame = cv.bounds; session.picture.autoresizingMask = [.width, .height]
+        cv.addSubview(session.picture, positioned: .below, relativeTo: loadingView)
+        session.overlay.frame = cv.bounds; session.overlay.autoresizingMask = [.width, .height]
+        cv.addSubview(session.overlay, positioned: .above, relativeTo: failureView)
+        controls.showsVolume = false                 // the app's own volume isn't Watch's to set
+        session.onAspectChange = { [weak self] a in self?.fitMirror(aspect: a, animate: true) }
+        session.onCropFound = { [weak self] in
+            self?.showResumeChip("Cropped to the video", "Show Whole Window") { [weak self] in self?.mirror?.showWholeWindow() }
+        }
+        session.onSourceChange = { [weak self] in self?.mirrorTitleChanged() }
+        session.onUserStopped = { [weak self] in self?.window.close() }
+        session.start()
+        fitMirror(aspect: session.aspect, animate: false)
+        if !window.isVisible { window.makeKeyAndOrderFront(nil) }
+        window.makeFirstResponder(surface)
+        let t = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            guard let self = self, self.controls.alphaValue > 0 else { return }
+            self.refreshControls()
+        }
+        RunLoop.main.add(t, forMode: .common)
+        mirrorTimer = t
+        manager?.beginPlaybackActivity()             // App Nap would make a mirror in the background stutter
+        manager?.mirrorsChanged()
+    }
+    private func teardownMirror(reshape: Bool = true) {
+        guard let m = mirror else { return }
+        m.onAspectChange = nil; m.onCropFound = nil; m.onSourceChange = nil; m.onUserStopped = nil
+        m.stop()
+        m.picture.removeFromSuperview(); m.overlay.removeFromSuperview()
+        mirror = nil
+        mirrorTimer?.invalidate(); mirrorTimer = nil
+        hideControlsWork?.cancel(); controls.alphaValue = 0; controls.showsVolume = true
+        hideResumeChip()
+        window.contentAspectRatio = NSSize(width: 16, height: 9)
+        if reshape, window.isVisible, window.frame.width > 0 {   // back to the players' 16:9 when something plays here instead
+            let vis = (window.screen ?? NSScreen.main)?.visibleFrame ?? window.frame
+            window.setFrame(MirrorLayout.windowFrame(aspect: 16.0 / 9, current: window.frame, visible: vis), display: true)
+        }
+        manager?.mirrorsChanged()
+    }
+    private func mirrorTitleChanged() {
+        guard let s = mirror?.source else { return }
+        mediaTitle = s.title ?? s.appName
+        window.title = s.title.map { "\(s.appName) — \($0)" } ?? s.appName
+    }
+    // The window takes the picture's shape: same top-left corner and width (or height, for a tall picture), on screen.
+    private func fitMirror(aspect: CGFloat, animate: Bool) {
+        guard aspect > 0 else { return }
+        window.contentAspectRatio = NSSize(width: (aspect * 1000).rounded(), height: 1000)
+        let vis = (window.screen ?? NSScreen.main)?.visibleFrame ?? window.frame
+        let f = MirrorLayout.windowFrame(aspect: aspect, current: window.frame, visible: vis)
+        guard f != window.frame else { return }
+        window.setFrame(f, display: true, animate: animate && window.isVisible)
+    }
+    private func mirrorRemote() -> MirrorRemoteState {
+        guard let app = mirror?.source.bundleID else { return .unavailable }
+        return manager?.mirrorState?(app) ?? .unavailable
+    }
+    private func mirrorSend(_ request: NowPlayingRequest) {
+        guard let app = mirror?.source.bundleID, manager?.mirrorCommand?(request, app) == true else { mirrorCantControl(); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.refreshControls() }
+    }
+    private func mirrorTogglePlay() {
+        let state = mirrorRemote()
+        guard state.controllable else { mirrorCantControl(); return }
+        mirrorSend(state.toggleCommand)
+    }
+    // The app isn't the one macOS calls now playing (or doesn't say where it is): say so, and offer to bring it forward.
+    private func mirrorCantControl() {
+        guard let s = mirror?.source else { return }
+        showResumeChip("Play and pause it in \(s.appName)", "Show \(s.appName)") { [weak self] in self?.showMirroredApp() }
+    }
+    @objc func showMirroredApp() {
+        guard let id = mirror?.source.bundleID,
+              let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first else { return }
+        app.activate(options: [])
+    }
+    @objc func findVideoAgain() { mirror?.findVideoAgain() }
+    @objc func adjustCrop() { hideControls(); hideResumeChip(); mirror?.editCrop() }
+    @objc func showWholeWindow() { mirror?.showWholeWindow() }
+    @objc func chooseAnotherWindow() { mirror?.chooseAnotherWindow() }
+    private func mirrorMenu() -> NSMenu {
+        let m = NSMenu()
+        m.autoenablesItems = false
+        addItem(m, "Close", #selector(closeSelf))
+        addItem(m, isPinned ? "Unpin" : "Pin (Always on Top)", #selector(togglePin))
+        if (manager?.players.count ?? 0) > 1 { addItem(m, "Tile Windows", #selector(tileWindows)) }
+        m.addItem(.separator())
+        if let s = mirror?.source {
+            let what = NSMenuItem(title: "Mirroring \(s.appName)", action: nil, keyEquivalent: ""); what.isEnabled = false
+            m.addItem(what)
+            if s.bundleID != nil { addItem(m, "Show \(s.appName)", #selector(showMirroredApp)) }
+        }
+        m.addItem(.separator())
+        addItem(m, "Find the Video Again", #selector(findVideoAgain))
+        addItem(m, "Adjust Crop…", #selector(adjustCrop))
+        if mirror?.isCropped == true { addItem(m, "Show Whole Window", #selector(showWholeWindow)) }
+        m.addItem(.separator())
+        addItem(m, "Choose Another Window…", #selector(chooseAnotherWindow))
+        return m
+    }
+
     // MARK: double-click — back to the size the window had before its latest resize. Every manual resize
     // updates that size, and a double-click itself counts as a resize, so repeated double-clicks toggle.
     func windowWillStartLiveResize(_ n: Notification) { resizeStartSize = window.frame.size }
@@ -2117,7 +2282,8 @@ final class PlayerWindowController: NSObject, NSWindowDelegate, WKNavigationDele
     }
     private func toggleSavedSize() {
         let current = window.frame
-        let target = previousSize ?? window.frameRect(forContentRect: NSRect(origin: .zero, size: Self.standardSize)).size
+        let standard = mirror.map { NSSize(width: Self.standardSize.width, height: (Self.standardSize.width / $0.aspect).rounded()) } ?? Self.standardSize
+        let target = previousSize ?? window.frameRect(forContentRect: NSRect(origin: .zero, size: standard)).size
         previousSize = current.size
         guard target != current.size else { return }
         var f = NSRect(x: current.minX, y: current.maxY - target.height, width: target.width, height: target.height)
@@ -2154,6 +2320,7 @@ final class PlayerWindowController: NSObject, NSWindowDelegate, WKNavigationDele
         playerMenu().popUp(positioning: nil, at: NSPoint(x: dotButton.frame.minX - 150, y: dotButton.frame.minY - 4), in: window.contentView)
     }
     private func playerMenu() -> NSMenu {
+        if mirror != nil { return mirrorMenu() }
         let m = NSMenu()
         m.autoenablesItems = false
         addItem(m, "Close", #selector(closeSelf))
@@ -2242,16 +2409,17 @@ final class PlayerWindowController: NSObject, NSWindowDelegate, WKNavigationDele
     }
     @objc func openInBrowser() { if let u = URL(string: sourceURL) { NSWorkspace.shared.open(u) } }
     @objc func closeSelf() { window.close() }
-    func windowDidMove(_ n: Notification) { manager?.rememberFrame(window.frame) }
+    // A mirror's shape is its own: only video windows set the size the next player opens at.
+    func windowDidMove(_ n: Notification) { if mirror == nil { manager?.rememberFrame(window.frame) } }
     func windowDidResize(_ n: Notification) {
-        manager?.rememberFrame(window.frame)
+        if mirror == nil { manager?.rememberFrame(window.frame) }
         player?.currentItem?.preferredMaximumResolution = qualityCap()
     }
     func windowWillClose(_ n: Notification) {
-        manager?.rememberFrame(window.frame)
+        if mirror == nil { manager?.rememberFrame(window.frame) }
         resolveTask?.cancel(); resolveTask = nil
         loadToken += 1; queueToken += 1; queueWaiters = []
-        teardownAVPlayer(); teardownWebView()
+        teardownAVPlayer(); teardownWebView(); teardownMirror(reshape: false)
         upNextList?.hide()
         let closed = onClosed
         onClosed = nil; onEnded = nil; onStep = nil; onShowList = nil
@@ -2270,6 +2438,14 @@ final class WindowManager {
     private var activityToken: NSObjectProtocol?
     var onInfo: ((String, LinkInfo) -> Void)?                    // (sourceURL, what yt-dlp resolved: title, thumbnail, …)
     var onDownload: ((String, String?, DownloadKind) -> Void)?   // (sourceURL, title, kind)
+    // 3.29 mirrors: what the mirrored app's Now Playing says (AppDelegate), sending it a command (true if it went), and a
+    // mirror opening or closing (the Now Playing reader runs while any is open).
+    var mirrorState: ((String) -> MirrorRemoteState)?
+    var mirrorCommand: ((NowPlayingRequest, String) -> Bool)?
+    var onMirrorsChanged: (() -> Void)?
+    var hasMirrors: Bool { players.contains { $0.isMirror } }
+    var videoPlayers: [PlayerWindowController] { players.filter { !$0.isMirror } }
+    func mirrorsChanged() { onMirrorsChanged?() }
 
     // `replacing` = the control panel's frame when the video takes the panel's place (see AppDelegate.play).
     @discardableResult
@@ -2278,6 +2454,17 @@ final class WindowManager {
         if let f = replacing { take(f, for: pc.window) } else { place(pc.window, anchor: anchor) }
         players.append(pc)
         pc.load(input, queue: queue)
+        NSApp.activate(ignoringOtherApps: true)
+        return pc
+    }
+    // 3.29: a new window mirroring another app's window (Mirror a Window…, Show Live Picture…). `replacing`: the spot it takes
+    // (the panel's, or the music window's when it came from there).
+    @discardableResult
+    func openMirror(_ session: MirrorSession, anchor: NSStatusItem?, replacing: NSRect? = nil) -> PlayerWindowController {
+        let pc = PlayerWindowController(manager: self)
+        if let f = replacing { take(f, for: pc.window) } else { place(pc.window, anchor: anchor) }
+        players.append(pc)
+        pc.startMirror(session)
         NSApp.activate(ignoringOtherApps: true)
         return pc
     }
@@ -2541,6 +2728,7 @@ final class PlayerControlBar: NSView {
     // Dragging the scrubber or the volume: the bar stays up, and refreshes leave that slider where the finger is.
     var isScrubbing: Bool { scrubber.isTracking || volumeSlider.isTracking || muteButton.isDragging || volumeOpen }
     private(set) var volumeOpen = false                // the volume pop-up is up
+    var showsVolume = true { didSet { if !showsVolume { collapseVolume() }; layoutParts() } }   // 3.29: no speaker on a mirror
     private let backButton = NSButton(title: "", image: NSImage(), target: nil, action: nil)
     private let playButton = NSButton(title: "", image: NSImage(), target: nil, action: nil)
     private let forwardButton = NSButton(title: "", image: NSImage(), target: nil, action: nil)
@@ -2678,7 +2866,7 @@ final class PlayerControlBar: NSView {
             frames.append((b, NSRect(x: x, y: y, width: btn, height: btn))); x += btn + gap
         }
         var right = bounds.width - pad
-        muteButton.isHidden = bounds.width < 46             // ⏯ and the speaker are the last to go (the slider pops up, so it needs no room)
+        muteButton.isHidden = bounds.width < 46 || !showsVolume   // ⏯ and the speaker are the last to go (the slider pops up, so it needs no room)
         if !muteButton.isHidden { frames.append((muteButton, NSRect(x: right - btn, y: y, width: btn, height: btn))); right -= btn + gap }
         let left = x + 2
         if isLiveStream {
@@ -3130,6 +3318,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDele
         }
         NotificationCenter.default.addObserver(self, selector: #selector(libraryChanged), name: .watchLibraryChanged, object: nil)
         windowManager.onDownload = { [weak self] url, title, kind in self?.startDownload(url, title: title, kind: kind) }
+        windowManager.mirrorState = { [weak self] app in self?.mirrorState(app) ?? .unavailable }
+        windowManager.mirrorCommand = { [weak self] request, app in self?.mirrorCommand(request, to: app) ?? false }
+        windowManager.onMirrorsChanged = { [weak self] in
+            guard let self = self else { return }
+            self.nowPlaying.want(.mirror, self.windowManager.hasMirrors)
+        }
         downloads.onChange = { [weak self] in self?.rebuildDownloadsSection() }
         downloads.onFinish = { [weak self] job in
             switch job.state {
@@ -3471,7 +3665,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDele
         // 3.28: bars that move while it plays (still when paused), then ⤢ to open it in the floating window.
         let bars = PlayingBarsView(); bars.playing = info.isPlaying
         let open = ClosureButton(symbol: "arrow.up.left.and.arrow.down.right", tip: "Open in a Floating Window") { [weak self] _ in self?.openArtwork() }
-        let accessory = NSStackView(views: [bars, open]); accessory.spacing = 6; accessory.alignment = .centerY
+        var accessories: [NSView] = [bars]
+        // 3.29: the app's own window, live (Mirror a Window), for apps that show a picture — a browser tab, VLC, QuickTime…
+        if ArtworkActions.offersLivePicture(info) {
+            accessories.append(ClosureButton(symbol: "pip", tip: "Show the Live Picture from \(ArtworkActions.appName(info.appBundleID))") { [weak self] _ in
+                self?.showLivePicture(info)
+            })
+        }
+        accessories.append(open)
+        let accessory = NSStackView(views: accessories); accessory.spacing = 6; accessory.alignment = .centerY
         nowPlayingBars = bars
         // A video's thumbnail keeps its wide shape; album artwork is square.
         let wide = nowPlayingImage.map { $0.size.height > 0 && $0.size.width / $0.size.height > 1.2 } ?? false
@@ -3482,6 +3684,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDele
         row.onMenu = { [weak self] in
             let m = NSMenu()
             ArtworkActions.menuItems(info, open: { self?.openArtwork() }, fullScreen: { self?.openArtwork(fullScreen: true) },
+                                     livePicture: { self?.showLivePicture(info) },
                                      search: { self?.searchYouTube(for: $0) }).forEach(m.addItem)
             return m
         }
@@ -3594,6 +3797,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDele
             self?.upNext.musicWindowClosed()
         }
         viewer.onSearch = { [weak self] q in self?.searchYouTube(for: q) }
+        viewer.onLivePicture = { [weak self] info in self?.showLivePicture(info, fromMusicWindow: true) }
         viewer.onQueue = { [weak self] in self?.toggleQueueDrawer() }
         // Double-click: the music in its app — or, for the queue's own item, the file / page / Spotify.
         viewer.onOpenSource = { [weak self] info in
@@ -3617,6 +3821,47 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDele
         return viewer
     }
 
+    // MARK: Mirror a Window (3.29) — another app's window, live, in a player window (WindowMirror.swift)
+    // Panel ••• ▸ Mirror a Window…: Apple's window picker with every app's windows.
+    @objc func mirrorAWindow() { startMirroring(only: nil) }
+    // Show Live Picture… (the Now Playing row, its menu, the music window's menu): the picker with only that app's windows.
+    func showLivePicture(_ info: NowPlayingInfo, fromMusicWindow: Bool = false) {
+        startMirroring(only: info.appBundleID, fromMusicWindow: fromMusicWindow)
+    }
+    // The picker opens on the user's click — the only way a window is ever chosen. The panel steps aside so it doesn't sit on the
+    // window to be picked; the mirror then opens where the panel was (with no other player open), or where the music window was
+    // when it came from there (that window closes: the live picture replaces its still one), else beside the open windows.
+    func startMirroring(only app: String?, fromMusicWindow: Bool = false) {
+        guard #available(macOS 14.0, *) else { return }
+        let panelShown = dropdown.isVisible && dropdown.isOnActiveSpace
+        let panelSpot = panelShown && windowManager.players.isEmpty ? dropdown.frame : nil
+        let musicSpot = fromMusicWindow && artworkWindow?.window.isVisible == true && artworkWindow?.inFullScreen == false
+            ? artworkWindow?.window.frame : nil
+        if panelShown { stopPanelSearch(); dropdown.orderOut(nil); stopPanelMonitors() }
+        MirrorPicker.shared.present(only: app) { [weak self] filter in
+            guard let self = self else { return }
+            let session = MirrorController(filter: filter, fallbackApp: app)
+            if musicSpot != nil { self.artworkWindow?.close() }
+            let spot = musicSpot ?? panelSpot.flatMap { f in
+                self.artworkWindow?.window.isVisible == true && self.windowManager.takeFrame(replacing: f).intersects(self.artworkWindow!.window.frame) ? nil : f
+            }
+            self.windowManager.openMirror(session, anchor: self.statusItem, replacing: spot)
+        }
+    }
+    // What a mirror's clicks can do to `app`: only while it is the app macOS calls now playing (Music and Spotify always, by their
+    // own scripting) — otherwise a command through Now Playing would reach some other app.
+    func mirrorState(_ app: String) -> MirrorRemoteState {
+        let info = nowPlayingInfo?.appBundleID == app ? nowPlayingInfo : nil
+        let controllable = app == electedApp || AppVolume.supported.contains(app)
+        return MirrorRemoteState(controllable: controllable, playing: info?.isPlaying ?? false,
+                                 position: info?.position(at: Date()), duration: info?.duration)
+    }
+    func mirrorCommand(_ request: NowPlayingRequest, to app: String) -> Bool {
+        guard mirrorState(app).controllable else { return false }
+        send(request, to: app)
+        return true
+    }
+
     // MARK: Watch in macOS's Now Playing, and Music/Spotify paused while Watch plays (3.24)
     // Runs once a second while anything of Watch's is open (started by play(), the queue and showQueueItem; stops itself).
     func ensureSystemTick() {
@@ -3625,7 +3870,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDele
     }
     func systemTick() {
         refreshTicker()                                 // Watch's own song changing state
-        let players = windowManager.players.filter { $0.onStep == nil }    // a window Up Next runs is the queue's own item
+        let players = windowManager.videoPlayers.filter { $0.onStep == nil }   // a window Up Next runs is the queue's own item;
+                                                                             // a mirror (3.29) plays nothing of Watch's
         let now = Date()
         for p in players where p.isPlaying { lastPlayed[ObjectIdentifier(p)] = now }
         let own = upNext.ownInfo
@@ -3649,14 +3895,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDele
         let stillPlaying = watchWasPlaying.filter { open.contains($0) || $0 == ObjectIdentifier(upNext) }
         if !watchPlaying.isEmpty && stillPlaying.isEmpty { pauseMusicForWatch(asking: false) }
         watchWasPlaying = watchPlaying
-        let active = !windowManager.players.isEmpty || upNext.showsOwnItem
+        let active = !windowManager.videoPlayers.isEmpty || upNext.showsOwnItem
         if let app = pausedForWatch,
            MusicPause.shouldResume(enabled: Prefs.resumeMusicAfter, paused: app, watchActive: active, appPlaying: musicPlaying[app] == true) {
             pausedForWatch = nil
             musicControl.performIfAllowed(.command(.play), bundleID: app) { _ in }
         }
         lastPlayed = lastPlayed.filter { open.contains($0.key) }
-        if windowManager.players.isEmpty && !upNext.showsOwnItem && pausedForWatch == nil {
+        if windowManager.videoPlayers.isEmpty && !upNext.showsOwnItem && pausedForWatch == nil {
             systemTimer?.invalidate(); systemTimer = nil
             watchWasPlaying = []
             systemNowPlaying.publish(nil)
@@ -4978,6 +5224,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDele
         m.addItem(.separator())
         item(Prefs.pinned ? "Unpin Panel" : "Pin Panel (Always on Top)", #selector(togglePin), state: Prefs.pinned ? .on : .off)
         if windowManager.players.count > 1 { item("Tile Windows", #selector(tileWindows)) }
+        if #available(macOS 14.0, *) { item("Mirror a Window…", #selector(mirrorAWindow)) }
         item("Close All Players", #selector(closeAllPlayers))
         item("Clear Recent Links…", #selector(clearRecentLinks))
         item("Open Downloads Folder", #selector(openDownloadsFolder))

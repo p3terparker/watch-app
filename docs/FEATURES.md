@@ -1,4 +1,4 @@
-# Watch 3.28
+# Watch 3.29
 
 Plays almost any video and downloads it. Hotkey **⌥⌘Y**.
 
@@ -65,6 +65,20 @@ A player window opens right away with a spinner while yt-dlp finds the stream. E
 - **The first video takes the panel's place** and the panel hides; click the menu-bar icon to bring it back.
 - **Drop a link or file** on a player to replace what it's playing, or on the menu-bar icon to open a new one.
 - App Nap is turned off while something plays.
+
+## Mirror a window (3.29, macOS 14 or later)
+
+Shows another app's window live in a Watch player window: a YouTube tab in Safari or Chrome, any other website, VLC, QuickTime, anything with a picture. It's the real moving picture, not a second copy, so nothing is fetched again and it works for things yt-dlp can't play.
+
+- **Start it** from the panel's **••• ▸ Mirror a Window…**, or for what Now Playing shows: the row's **picture-in-picture button**, or **Show Live Picture…** in the row's or the floating window's right-click / "…" menu. macOS's own window picker opens. Click the window to show (Show Live Picture only offers that app's windows). Nothing is shared until you pick, and only that window. While Watch mirrors, macOS shows its screen-sharing icon in the menu bar.
+- **It finds the video.** For a moment the whole window shows. Once the picture has been moving for a second or two, Watch crops to the part that moves (the video on the page, VLC's picture without its toolbar) and the window takes its shape. A chip says "Cropped to the video · Show Whole Window". A paused video stays uncropped until it plays.
+- It's a normal Watch player window: drag, resize, edges, Pin, Tile Windows, double-click to toggle the size. The first one opens where the panel was, or where the floating window was when you started there (that window closes).
+- **Clicks act on the app playing it**, through Now Playing, the same way the floating window's buttons do. Click the middle to play or pause. Double-click the left or right side to skip 10 s. Space and ←/→ work too. The playback bar shows when the app reports a position. If that app isn't the one macOS says is playing, a chip says so and offers to bring it forward.
+- **The sound stays with the app.** The mirror has no volume of its own.
+- **Menu:** Close · Pin · Tile Windows · Show ‹App› · **Find the Video Again** · **Adjust Crop…** (drag a new rectangle or move the current one, then Done; Whole Window; Cancel) · Show Whole Window · **Choose Another Window…**. Stop in macOS's screen-sharing menu closes the mirror.
+- **Drop a link or file** on a mirror to play it there instead.
+- **Keep a little of the original window showing.** Browsers stop drawing a video whose window is completely covered, minimised or on another desktop, so the mirror would go black or freeze. Watch says so at the bottom of the mirror when that happens. If the original window closes, the mirror says so and offers to choose another.
+- Copy-protected video (Netflix, Apple TV+, Disney+, Prime Video and the like) shows black. Those services block every kind of screen capture.
 
 ## Music, podcasts and Now Playing
 
@@ -140,9 +154,11 @@ yt-dlp (with Python and EJS), FFmpeg, ffprobe and Deno are bundled, so there's n
 - Music library search only covers songs in your library, not the Apple Music catalogue, and lists the first 50 matches.
 - Podcasts: paid (Apple Podcasts Subscriptions) and private feeds aren't playable. A show page lists the newest 200 episodes. Apple Podcasts' own library and listening history aren't read.
 - Builds are ad hoc signed and not notarized (see the README for the first-launch steps).
+- Mirror a Window needs macOS 14. Copy-protected video shows black, and browsers stop drawing a video whose window is fully covered, minimised or on another desktop.
 
 ## Changelog
 
+- **3.29.** Mirror a Window: any app's window (a browser tab, VLC, QuickTime…) live in a Watch window, picked in macOS's own window picker and cropped to the video by itself. Clicks play, pause and skip the original. Start it from the panel's ••• menu or from what Now Playing shows.
 - **3.28.** The Now Playing row, the menu-bar line and the floating window show whatever is playing, including YouTube and other videos in Safari, Chrome and other browsers, with a small moving "playing" mark on the row. Anything there opens in the floating window, and double-clicking the menu-bar line opens it too.
 - **3.27.** Dragged windows stop at the edges of the screen and of other windows, like the Mac's own; a deliberate push or a quick throw goes past. Sturdier YouTube playback: a video that stops partway reloads and resumes, a file YouTube briefly refuses is asked for again, and each quality's real peak bit rate is declared to the player. A video stuck on a black picture moves on to another stream from the same spot after 25 s (or says why), and the player's own errors go to playback.log. Playlists and Mixes load without your browser's cookies — a missing Chrome profile no longer breaks them.
 - **3.26.** A ★ on the music window for Apple Music (favourites the song in the background), an optional one-line scrolling song name in the menu bar, a volume slider that stays hidden until you rest on the speaker (click to mute, drag from the speaker to change it), and a full-screen picture you can resize by dragging, with the caption sliding away when it fills the screen.
